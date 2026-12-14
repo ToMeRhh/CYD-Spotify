@@ -20,7 +20,9 @@ void layout_with_qr(bool with_qr) {
       lv_obj_set_width(o, 150);
       lv_obj_set_style_text_align(o, LV_TEXT_ALIGN_LEFT, 0);
     }
-    lv_obj_set_pos(title, 156, 52);
+    // lv_obj_align, not lv_obj_set_pos: set_pos keeps the CENTER alignment from
+    // the other layout and would offset the title from the middle of the screen.
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 156, 52);
     lv_obj_align_to(body, title, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 6);
     lv_obj_align_to(note, body, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 8);
   } else {
