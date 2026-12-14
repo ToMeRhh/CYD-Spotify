@@ -10,6 +10,6 @@ void portal_loop();
 class WebServer;
 String portal_page(const String& body);
 String portal_page_head();        // for pages streamed in pieces
-const char* portal_page_foot();
+String portal_page_foot();
 String portal_esc(const String& s);
 void portal_display_routes(WebServer& server);  // /display, photo upload & management

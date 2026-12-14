@@ -46,13 +46,13 @@ enum class ItemKind : uint8_t { Section, Liked, TopMix, Playlist, Album, Artist 
 struct LibItem {
   ItemKind kind;
   char title[64];
-  char subtitle[64];
-  char uri[72];
+  char subtitle[48];
+  char uri[48];  // spotify:<type>:<22-char id> is at most 39 characters
 };
 
 enum class LibTab : uint8_t { ForYou = 0, Playlists = 1, Albums = 2 };
 constexpr int LIB_TAB_COUNT = 3;
-constexpr int LIB_MAX_ITEMS = 40;
+constexpr int LIB_MAX_ITEMS = 32;  // RAM is tight: 4 copies of each list exist
 
 struct LibList {
   LibItem items[LIB_MAX_ITEMS];
@@ -89,6 +89,7 @@ struct AppModel {
   uint16_t* art_pending;      // RGB565 ART_SIZE x ART_SIZE, ownership passes to the UI
   uint32_t art_color_pending; // dominant colour 0xRRGGBB
   bool art_clear_pending;     // no art for the current item
+  bool art_on_screen;         // the UI holds an art buffer (set by the UI)
   uint32_t v_art;
 
   // library

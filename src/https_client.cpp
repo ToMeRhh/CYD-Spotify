@@ -2,6 +2,8 @@
 
 #include <WiFi.h>
 
+#include "mem_report.h"
+
 // Mozilla root CA bundle compiled into the Arduino-ESP32 core (ESP-IDF esp_crt_bundle).
 extern const uint8_t x509_crt_bundle_start[] asm("_binary_x509_crt_bundle_start");
 extern const uint8_t x509_crt_bundle_end[] asm("_binary_x509_crt_bundle_end");
@@ -149,13 +151,26 @@ void BodyStream::drain() {
 // HttpsClient
 // ---------------------------------------------------------------------------
 
+// Only one TLS session at a time: each one needs ~40-50 KB (mbedTLS keeps two
+// 16 KB record buffers per session), and this chip can't spare that twice.
+static HttpsClient* s_active = nullptr;
+
 HttpsClient::HttpsClient(const char* host) : host_(host) {}
 
-void HttpsClient::stop() { client_.stop(); }
+HttpsClient::~HttpsClient() {
+  if (s_active == this) s_active = nullptr;
+}
+
+void HttpsClient::stop() {
+  client_.stop();
+  body_.begin(nullptr, 0, false, TIMEOUT_MS);  // nothing left to read on a closed session
+  if (s_active == this) s_active = nullptr;
+}
 
 bool HttpsClient::ensure_connected() {
   if (client_.connected()) return true;
   client_.stop();
+  if (s_active && s_active != this) s_active->stop();  // close the other host's session first
   if (WiFi.status() != WL_CONNECTED) {
     last_error_ = "Wi-Fi not connected";
     return false;
@@ -173,11 +188,12 @@ bool HttpsClient::ensure_connected() {
     int code = client_.lastError(msg, sizeof msg);
     last_error_ = String("secure connection to ") + host_ + " failed: ";
     last_error_ += code ? String(msg) + " (" + code + ")" : String("timed out or refused");
-    last_error_ += "; free memory " + String(ESP.getFreeHeap() / 1024) + " KB, largest block " +
-                   String(ESP.getMaxAllocHeap() / 1024) + " KB";
+    last_error_ += "; free memory " + String(mem_free() / 1024) + " KB, largest block " +
+                   String(mem_largest() / 1024) + " KB";
     log_e("%s", last_error_.c_str());
     return false;
   }
+  s_active = this;
   return true;
 }
 

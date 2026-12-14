@@ -247,7 +247,11 @@ void ui_update() {
     now_update_playback(pb);
     dev_update_volume(pb);
   }
-  if (art_changed && (art_px || art_clear)) now_update_art(art_px, art_color, art_clear);
+  if (art_changed && (art_px || art_clear)) {
+    now_update_art(art_px, art_color, art_clear);
+    ModelGuard g;
+    g_model.art_on_screen = ui_now_art() != nullptr;
+  }
   for (int i = 0; i < LIB_TAB_COUNT; ++i)
     if (lib_changed[i]) lib_update(i);
   if (dev_changed) dev_update();

@@ -7,6 +7,7 @@
 #include "clock.h"
 #include "display.h"
 #include "https_client.h"
+#include "mem_report.h"
 #include "portal.h"
 #include "screensaver.h"
 #include "settings.h"
@@ -99,6 +100,7 @@ bool connect_sta() {
 // ---------------------------------------------------------------------------
 
 void go_need_link(const char* msg) {
+  mem_mark("link");
   model_set_status(AppPhase::NeedLink, msg);
 }
 
@@ -110,8 +112,7 @@ void go_ready() {
     SCOPY(g_model.user_name, name.c_str());
   }
   model_set_status(AppPhase::Ready);
-  log_i("ready: free heap %u, largest block %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
-        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  mem_mark("ready");
   next_poll = millis();
   preload_library = true;
 }
@@ -175,19 +176,29 @@ void fetch_art(const char* url) {
     publish_art_clear();
     return;
   }
-  // TLS (~35 KB per session) + JPEG (~30 KB) + pixels (45 KB) is a lot for this chip:
-  // drop the kept-alive API session first when memory is tight.
-  if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 90 * 1024 ||
-      heap_caps_get_free_size(MALLOC_CAP_8BIT) < 130 * 1024) {
-    spotify::close_connections();
-  }
+  // Only one TLS session exists at a time (see https_client.cpp), so the image
+  // download closes the API session, and the decode runs with no TLS open.
   uint8_t* jpg = nullptr;
   size_t len = 0;
   if (!spotify::download_image(url, &jpg, &len)) {
-    log_w("art download failed (free %u, largest %u)", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
-          (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    log_w("art download failed (free %u, largest %u)", (unsigned)mem_free(), (unsigned)mem_largest());
     art_failed(url);
     return;
+  }
+  // Two 45 KB art buffers at once don't fit next to everything else: let the UI
+  // drop the old picture before decoding the new one.
+  bool on_screen;
+  {
+    ModelGuard g;
+    on_screen = g_model.art_on_screen;
+  }
+  if (on_screen) {
+    publish_art_clear();
+    for (int i = 0; i < 40 && on_screen; ++i) {
+      delay(10);
+      ModelGuard g;
+      on_screen = g_model.art_on_screen;
+    }
   }
   uint32_t color = 0;
   uint16_t* px = art_decode(jpg, len, &color);

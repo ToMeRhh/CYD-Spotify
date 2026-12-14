@@ -1,5 +1,7 @@
 #include "portal.h"
 
+#include "mem_report.h"
+
 #include <DNSServer.h>
 #include <WebServer.h>
 #include <WiFi.h>
@@ -68,13 +70,17 @@ String page_head() {
   return h;
 }
 
-const char PAGE_FOOT[] = "</main></body></html>";
+// Footer with the memory numbers: handy when reporting a problem.
+String page_foot() {
+  return "<p class=muted style='text-align:center;margin-top:18px;font-size:11px'>" + mem_summary() +
+         "</p></main></body></html>";
+}
 
 String page(const String& body) {
   String h = page_head();
   h.reserve(h.length() + body.length() + 32);
   h += body;
-  h += PAGE_FOOT;
+  h += page_foot();
   return h;
 }
 
@@ -306,7 +312,7 @@ void handle_not_found() {
 
 String portal_page(const String& body) { return page(body); }
 String portal_page_head() { return page_head(); }
-const char* portal_page_foot() { return PAGE_FOOT; }
+String portal_page_foot() { return page_foot(); }
 String portal_esc(const String& s) { return esc(s); }
 
 void portal_begin(bool ap_mode) {

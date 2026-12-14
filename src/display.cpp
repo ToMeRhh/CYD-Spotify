@@ -175,7 +175,7 @@ uint32_t last_activity = 0;
 bool dimmed = false;
 bool wake_swallow = false;  // first touch after dim only wakes the screen
 
-constexpr int BUF_LINES = 30;
+constexpr int BUF_LINES = 15;  // 9.6 KB; every KB counts for TLS on this chip
 
 void flush_cb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
   const uint32_t w = lv_area_get_width(a);

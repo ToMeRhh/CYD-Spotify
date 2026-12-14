@@ -7,6 +7,7 @@
 
 #include "config.h"
 #include "display.h"
+#include "mem_report.h"
 #include "model.h"
 #include "net.h"
 #include "photos.h"
@@ -37,9 +38,12 @@ void setup() {
   settings_load();
   check_boot_button();
   model_init();
+  mem_mark("boot");
   photos_begin();  // SD card on SPI3 (touch is bit-banged, so they don't collide)
   display_init();
+  mem_mark("display");
   ui_init();
+  mem_mark("ui");
   net_start();
 }
 

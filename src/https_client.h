@@ -41,6 +41,7 @@ class BodyStream : public Stream {
 class HttpsClient {
  public:
   explicit HttpsClient(const char* host);
+  ~HttpsClient();
 
   // Sends a request and reads the status line and headers.
   // Returns the HTTP status, or a negative value on transport failure.
