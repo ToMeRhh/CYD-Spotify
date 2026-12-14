@@ -605,13 +605,16 @@ bool in_player_cmd = false;
 void run_command(const Command& c) {
   bool was = in_player_cmd;
   in_player_cmd = is_player_cmd(c.cmd);
+  uint32_t t0 = millis();
   handle(c);
+  Serial.printf("[cmd] %d waited %u ms, took %u ms\n", (int)c.cmd, (unsigned)(t0 - c.sent_ms), (unsigned)(millis() - t0));
   in_player_cmd = was;
 }
 
-// Runs before every Spotify request made by background work (polling, loading a
-// list, fetching art): a button press is handled right away instead of waiting
-// for a job of several requests to finish. Background commands stay queued.
+// Handles queued button presses before background work (a poll, a list load)
+// starts, so they don't wait behind it. Background commands stay queued.
+// Called only from the top of the loop: running commands inside another
+// request nested TLS handshakes and overflowed the stack.
 void service_commands() {
   if (in_player_cmd || !s_queue) return;
   Command c, later[8];
@@ -648,7 +651,6 @@ void handle(const Command& c) {
 }
 
 void net_task(void*) {
-  spotify::set_yield_hook(service_commands);
   if (g_settings.wifi_ssid.isEmpty()) {
     start_setup_ap(nullptr);
   } else if (!connect_sta()) {
@@ -696,8 +698,11 @@ void net_task(void*) {
         else poll_soon(0);
       }
       if (connected && next_poll && (int32_t)(millis() - next_poll) >= 0) {
+        service_commands();
         next_poll = 0;
+        uint32_t t0 = millis();
         poll();
+        Serial.printf("[poll] %u ms\n", (unsigned)(millis() - t0));
         if (!next_poll) next_poll = millis() + POLL_ACTIVE_MS;
       }
     }
@@ -713,6 +718,7 @@ void net_send(Cmd cmd, int32_t arg, const char* str, int32_t arg2) {
   c.arg = arg;
   c.arg2 = arg2;
   if (str) SCOPY(c.str, str);
+  c.sent_ms = millis();
   if (xQueueSend(s_queue, &c, 0) != pdTRUE) log_w("command queue full");
 }
 

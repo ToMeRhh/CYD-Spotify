@@ -31,8 +31,8 @@
 #define LV_USE_ASSERT_NULL          1
 #define LV_USE_ASSERT_MALLOC        1
 /* The default handler spins forever; restart instead so the device recovers. */
-#define LV_ASSERT_HANDLER_INCLUDE   <esp_system.h>
-#define LV_ASSERT_HANDLER           esp_restart();
+#define LV_ASSERT_HANDLER_INCLUDE   "lv_assert_hook.h"
+#define LV_ASSERT_HANDLER           lv_assert_restart();
 #define LV_DISABLE_ASSERT_HANDLER_INCLUDE_WARNING 1
 #define LV_USE_ASSERT_STYLE         0
 #define LV_USE_ASSERT_MEM_INTEGRITY 0

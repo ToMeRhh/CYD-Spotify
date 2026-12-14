@@ -60,6 +60,8 @@ class HttpsClient {
 
  private:
   bool ensure_connected();
+  int request_impl(const char* method, const String& path, const String& headers, const char* content_type,
+                   const uint8_t* body, size_t body_len);
   bool read_line(String& out, uint32_t deadline);
 
   const char* host_;
@@ -69,6 +71,7 @@ class HttpsClient {
   uint32_t retry_after_ = 0;
   bool keep_alive_ = true;
   String last_error_;
+  uint32_t tls_ms_ = 0;  // time spent setting up a TLS session in the last request
 };
 
 // Percent-encodes a string for use in URLs and form bodies.

@@ -192,7 +192,10 @@ bool HttpsClient::ensure_connected() {
   }
   client_.setCACertBundle(x509_crt_bundle_start, x509_crt_bundle_end - x509_crt_bundle_start);
   client_.setHandshakeTimeout(12);
-  if (!client_.connect(host_, 443, TIMEOUT_MS)) {
+  uint32_t t0 = millis();
+  bool connected = client_.connect(host_, 443, TIMEOUT_MS);
+  tls_ms_ = millis() - t0;
+  if (!connected) {
     char msg[96] = "";
     int code = client_.lastError(msg, sizeof msg);
     last_error_ = String("secure connection to ") + host_ + " failed: ";
@@ -228,8 +231,22 @@ bool HttpsClient::read_line(String& out, uint32_t deadline) {
   }
 }
 
+// Every request is logged on the serial port with its time, how long a new TLS
+// session took (if one was needed) and free memory: that's how slowness shows up.
 int HttpsClient::request(const char* method, const String& path, const String& headers,
                          const char* content_type, const uint8_t* body, size_t body_len) {
+  uint32_t t0 = millis();
+  tls_ms_ = 0;
+  int st = request_impl(method, path, headers, content_type, body, body_len);
+  String p = path.length() > 48 ? path.substring(0, 48) + "..." : path;
+  Serial.printf("[http] %s %s %s -> %d in %u ms", host_, method, p.c_str(), st, (unsigned)(millis() - t0));
+  if (tls_ms_) Serial.printf(" (new TLS session %u ms)", (unsigned)tls_ms_);
+  Serial.printf(", free %u/%u KB\n", (unsigned)(mem_free() / 1024), (unsigned)(mem_largest() / 1024));
+  return st;
+}
+
+int HttpsClient::request_impl(const char* method, const String& path, const String& headers,
+                              const char* content_type, const uint8_t* body, size_t body_len) {
   // Leftovers of a previous response would corrupt this one: finish reading it,
   // and if it couldn't be read cleanly, don't trust the connection any more.
   if (!body_.finished()) body_.drain();

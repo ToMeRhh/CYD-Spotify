@@ -161,6 +161,7 @@ struct Command {
   int32_t arg;
   int32_t arg2;
   char str[72];
+  uint32_t sent_ms;  // when the UI queued it (for the latency log)
 };
 
 void net_send(Cmd cmd, int32_t arg = 0, const char* str = nullptr, int32_t arg2 = 0);
