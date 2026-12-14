@@ -1,0 +1,29 @@
+<!doctype html>
+<!--
+  Optional HTTPS "bounce" page for CYD-Spotify.
+
+  Spotify only accepts HTTPS redirect URIs (or http://127.0.0.1). If you host this
+  file on any HTTPS static host (GitHub Pages, Cloudflare Pages, Netlify, ...), you
+  can register its URL as the redirect URI and enter the same URL in the device's
+  "Advanced: redirect URI" field. After login, this page forwards the authorization
+  code to your display on the local network, so you don't need to copy & paste.
+
+  The page has no secrets: the code is useless without the PKCE verifier that only
+  the device knows.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CYD Spotify</title>
+<style>body{font:16px system-ui,sans-serif;background:#0e0e10;color:#eee;display:grid;place-items:center;min-height:100vh;margin:0}
+a{color:#1ed760}</style></head>
+<body><p id="msg">Returning to your display…</p>
+<script>
+  const q = new URLSearchParams(location.search);
+  const target = q.get("state") || "";
+  // Only forward to a private-network IPv4 address or a .local name.
+  const ok = /^(10|127|192\.168|172\.(1[6-9]|2\d|3[01]))(\.\d{1,3}){1,3}$/.test(target) || /^[a-z0-9-]+\.local$/i.test(target);
+  if (ok) {
+    location.replace("http://" + target + "/callback" + location.search);
+  } else {
+    document.getElementById("msg").textContent = "Missing or invalid device address in the login state.";
+  }
+</script></body></html>

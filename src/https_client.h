@@ -1,0 +1,67 @@
+#pragma once
+#include <Arduino.h>
+#include <NetworkClientSecure.h>
+
+// Minimal HTTP/1.1 client over TLS with keep-alive and chunked decoding.
+// Responses are exposed as a Stream so ArduinoJson can parse them without
+// buffering whole documents in RAM.
+class HttpsClient;
+
+class BodyStream : public Stream {
+ public:
+  int available() override;
+  int read() override;
+  int peek() override;
+  size_t readBytes(char* buffer, size_t length) override;
+  size_t write(uint8_t) override { return 0; }
+  // Read and discard the rest of the body so the connection can be reused.
+  void drain();
+  bool finished() const { return done_; }
+
+ private:
+  friend class HttpsClient;
+  void begin(NetworkClientSecure* c, int32_t content_length, bool chunked, uint32_t timeout_ms);
+  bool fill();
+  bool next_chunk();
+  int raw_read_byte();
+
+  NetworkClientSecure* c_ = nullptr;
+  bool chunked_ = false;
+  bool done_ = true;
+  int64_t remaining_ = 0;  // in current chunk / whole body; -1 = until close
+  uint32_t timeout_ms_ = 8000;
+  uint8_t buf_[512];
+  size_t pos_ = 0, len_ = 0;
+};
+
+class HttpsClient {
+ public:
+  explicit HttpsClient(const char* host);
+
+  // Sends a request and reads the status line and headers.
+  // Returns the HTTP status, or a negative value on transport failure.
+  // `headers` are extra header lines, each terminated by "\r\n".
+  int request(const char* method, const String& path, const String& headers = String(),
+              const char* content_type = nullptr, const uint8_t* body = nullptr, size_t body_len = 0);
+
+  BodyStream& body() { return body_; }
+  // Reads the full body into a String (for small responses only).
+  String body_string(size_t max_len = 4096);
+  int32_t content_length() const { return content_length_; }
+  uint32_t retry_after_s() const { return retry_after_; }
+  void stop();
+
+ private:
+  bool ensure_connected();
+  bool read_line(String& out, uint32_t deadline);
+
+  const char* host_;
+  NetworkClientSecure client_;
+  BodyStream body_;
+  int32_t content_length_ = -1;
+  uint32_t retry_after_ = 0;
+  bool keep_alive_ = true;
+};
+
+// Percent-encodes a string for use in URLs and form bodies.
+String url_encode(const String& s);

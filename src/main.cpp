@@ -1,0 +1,47 @@
+// CYD-Spotify — a Spotify controller for the ESP32-2432S028 "Cheap Yellow Display".
+//
+// Core 1 (Arduino loop): LVGL rendering + touch.
+// Core 0 (net task):     Wi-Fi, setup web portal, Spotify Web API.
+#include <Arduino.h>
+#include <lvgl.h>
+
+#include "config.h"
+#include "display.h"
+#include "model.h"
+#include "net.h"
+#include "settings.h"
+#include "ui/ui.h"
+
+// Holding BOOT while powering on: ~1 s = recalibrate touch, 6 s = factory reset.
+static void check_boot_button() {
+  pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
+  delay(20);
+  if (digitalRead(PIN_BOOT_BTN) != LOW) return;
+  uint32_t start = millis();
+  while (digitalRead(PIN_BOOT_BTN) == LOW && millis() - start < 6000) delay(20);
+  uint32_t held = millis() - start;
+  if (held >= 6000) {
+    Serial.println("BOOT held 6s: factory reset");
+    settings_factory_reset();
+    settings_clear_touch_cal();
+  } else if (held >= 500) {
+    Serial.println("BOOT held: touch recalibration");
+    settings_clear_touch_cal();
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  settings_load();
+  check_boot_button();
+  model_init();
+  display_init();
+  ui_init();
+  net_start();
+}
+
+void loop() {
+  uint32_t wait = lv_timer_handler();
+  ui_update();
+  delay(min<uint32_t>(wait, 10));
+}

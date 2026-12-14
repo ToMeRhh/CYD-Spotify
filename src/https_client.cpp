@@ -1,0 +1,296 @@
+#include "https_client.h"
+
+// Mozilla root CA bundle compiled into the Arduino-ESP32 core (ESP-IDF esp_crt_bundle).
+extern const uint8_t x509_crt_bundle_start[] asm("_binary_x509_crt_bundle_start");
+extern const uint8_t x509_crt_bundle_end[] asm("_binary_x509_crt_bundle_end");
+
+static constexpr uint32_t TIMEOUT_MS = 10000;
+
+// ---------------------------------------------------------------------------
+// BodyStream
+// ---------------------------------------------------------------------------
+
+void BodyStream::begin(NetworkClientSecure* c, int32_t content_length, bool chunked, uint32_t timeout_ms) {
+  c_ = c;
+  chunked_ = chunked;
+  timeout_ms_ = timeout_ms;
+  pos_ = len_ = 0;
+  if (chunked) {
+    remaining_ = 0;
+    done_ = false;
+  } else if (content_length >= 0) {
+    remaining_ = content_length;
+    done_ = content_length == 0;
+  } else {
+    remaining_ = -1;  // read until the server closes
+    done_ = false;
+  }
+}
+
+int BodyStream::raw_read_byte() {
+  uint32_t deadline = millis() + timeout_ms_;
+  while (!c_->available()) {
+    if (!c_->connected() || (int32_t)(millis() - deadline) > 0) return -1;
+    delay(1);
+  }
+  return c_->read();
+}
+
+bool BodyStream::next_chunk() {
+  // Each chunk: "<hex size>[;ext]\r\n<data>\r\n"; final chunk has size 0.
+  String line;
+  for (;;) {
+    int ch = raw_read_byte();
+    if (ch < 0) return false;
+    if (ch == '\n') {
+      line.trim();
+      if (line.length()) break;  // skip the CRLF that trails the previous chunk
+      continue;
+    }
+    line += (char)ch;
+  }
+  int semi = line.indexOf(';');
+  if (semi >= 0) line = line.substring(0, semi);
+  remaining_ = strtol(line.c_str(), nullptr, 16);
+  if (remaining_ == 0) {
+    // Consume optional trailers up to the blank line.
+    String t;
+    for (;;) {
+      int ch = raw_read_byte();
+      if (ch < 0) break;
+      if (ch == '\n') {
+        t.trim();
+        if (t.isEmpty()) break;
+        t = "";
+      } else {
+        t += (char)ch;
+      }
+    }
+    done_ = true;
+    return false;
+  }
+  return true;
+}
+
+bool BodyStream::fill() {
+  if (pos_ < len_) return true;
+  if (done_ || !c_) return false;
+  if (chunked_ && remaining_ == 0) {
+    if (!next_chunk()) return false;
+  }
+  size_t want = sizeof(buf_);
+  if (remaining_ >= 0 && (int64_t)want > remaining_) want = (size_t)remaining_;
+  uint32_t deadline = millis() + timeout_ms_;
+  int n = 0;
+  while (n <= 0) {
+    int avail = c_->available();
+    if (avail > 0) {
+      n = c_->read(buf_, min((size_t)avail, want));
+      if (n > 0) break;
+    }
+    if (!c_->connected() && c_->available() <= 0) {
+      done_ = true;
+      return false;
+    }
+    if ((int32_t)(millis() - deadline) > 0) {
+      done_ = true;
+      return false;
+    }
+    delay(1);
+  }
+  pos_ = 0;
+  len_ = n;
+  if (remaining_ >= 0) {
+    remaining_ -= n;
+    if (!chunked_ && remaining_ == 0) done_ = true;
+  }
+  return true;
+}
+
+int BodyStream::available() {
+  if (pos_ < len_) return len_ - pos_;
+  return done_ ? 0 : 1;  // "maybe more"; read() blocks with a timeout
+}
+
+int BodyStream::read() {
+  if (!fill()) return -1;
+  return buf_[pos_++];
+}
+
+int BodyStream::peek() {
+  if (!fill()) return -1;
+  return buf_[pos_];
+}
+
+size_t BodyStream::readBytes(char* out, size_t length) {
+  size_t got = 0;
+  while (got < length) {
+    if (!fill()) break;
+    size_t n = min(length - got, len_ - pos_);
+    memcpy(out + got, buf_ + pos_, n);
+    pos_ += n;
+    got += n;
+  }
+  return got;
+}
+
+void BodyStream::drain() {
+  while (fill()) pos_ = len_;
+}
+
+// ---------------------------------------------------------------------------
+// HttpsClient
+// ---------------------------------------------------------------------------
+
+HttpsClient::HttpsClient(const char* host) : host_(host) {}
+
+void HttpsClient::stop() { client_.stop(); }
+
+bool HttpsClient::ensure_connected() {
+  if (client_.connected()) return true;
+  client_.stop();
+  client_.setCACertBundle(x509_crt_bundle_start, x509_crt_bundle_end - x509_crt_bundle_start);
+  client_.setHandshakeTimeout(12);
+  if (!client_.connect(host_, 443, TIMEOUT_MS)) {
+    log_e("TLS connect to %s failed", host_);
+    return false;
+  }
+  return true;
+}
+
+bool HttpsClient::read_line(String& out, uint32_t deadline) {
+  out = "";
+  for (;;) {
+    while (!client_.available()) {
+      if (!client_.connected() || (int32_t)(millis() - deadline) > 0) return false;
+      delay(1);
+    }
+    int ch = client_.read();
+    if (ch < 0) return false;
+    if (ch == '\n') {
+      if (out.endsWith("\r")) out.remove(out.length() - 1);
+      return true;
+    }
+    if (out.length() < 1024) out += (char)ch;
+  }
+}
+
+int HttpsClient::request(const char* method, const String& path, const String& headers,
+                         const char* content_type, const uint8_t* body, size_t body_len) {
+  // Leftovers of a previous response would corrupt this one.
+  if (!body_.finished()) body_.drain();
+  if (!keep_alive_) {
+    client_.stop();
+    keep_alive_ = true;
+  }
+
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    bool reused = client_.connected();
+    if (!ensure_connected()) return -1;
+    while (client_.available()) client_.read();
+
+    String req;
+    req.reserve(256 + headers.length());
+    req += method;
+    req += ' ';
+    req += path;
+    req += " HTTP/1.1\r\nHost: ";
+    req += host_;
+    req += "\r\nUser-Agent: CYD-Spotify/1.0\r\nAccept: application/json\r\nConnection: keep-alive\r\n";
+    req += headers;
+    if (content_type) {
+      req += "Content-Type: ";
+      req += content_type;
+      req += "\r\n";
+    }
+    bool needs_len = body_len > 0 || strcmp(method, "POST") == 0 || strcmp(method, "PUT") == 0 ||
+                     strcmp(method, "DELETE") == 0;
+    if (needs_len) {
+      req += "Content-Length: ";
+      req += String((unsigned)body_len);
+      req += "\r\n";
+    }
+    req += "\r\n";
+
+    bool ok = client_.write((const uint8_t*)req.c_str(), req.length()) == req.length();
+    if (ok && body_len) ok = client_.write(body, body_len) == body_len;
+
+    String line;
+    uint32_t deadline = millis() + TIMEOUT_MS;
+    if (ok) ok = read_line(line, deadline);
+    if (!ok || !line.startsWith("HTTP/1.")) {
+      client_.stop();
+      if (reused) continue;  // stale keep-alive connection: retry once on a fresh one
+      return -2;
+    }
+    int status = line.substring(9, 12).toInt();
+
+    content_length_ = -1;
+    retry_after_ = 0;
+    keep_alive_ = true;
+    bool chunked = false;
+    for (;;) {
+      if (!read_line(line, deadline)) {
+        client_.stop();
+        return -3;
+      }
+      if (line.isEmpty()) break;
+      int colon = line.indexOf(':');
+      if (colon <= 0) continue;
+      String name = line.substring(0, colon);
+      name.toLowerCase();
+      String value = line.substring(colon + 1);
+      value.trim();
+      if (name == "content-length") {
+        content_length_ = value.toInt();
+      } else if (name == "transfer-encoding") {
+        value.toLowerCase();
+        chunked = value.indexOf("chunked") >= 0;
+      } else if (name == "connection") {
+        value.toLowerCase();
+        keep_alive_ = value != "close";
+      } else if (name == "retry-after") {
+        retry_after_ = value.toInt();
+      }
+    }
+
+    bool no_body = status == 204 || status == 304 || strcmp(method, "HEAD") == 0;
+    if (no_body) {
+      body_.begin(&client_, 0, false, TIMEOUT_MS);
+    } else {
+      body_.begin(&client_, chunked ? -1 : content_length_, chunked, TIMEOUT_MS);
+    }
+    if (!keep_alive_ && no_body) client_.stop();
+    return status;
+  }
+  return -2;
+}
+
+String HttpsClient::body_string(size_t max_len) {
+  String s;
+  char tmp[128];
+  while (s.length() < max_len) {
+    size_t n = body_.readBytes(tmp, sizeof(tmp));
+    if (!n) break;
+    s.concat(tmp, n);
+  }
+  body_.drain();
+  return s;
+}
+
+String url_encode(const String& s) {
+  static const char* hex = "0123456789ABCDEF";
+  String out;
+  out.reserve(s.length() * 3);
+  for (size_t i = 0; i < s.length(); ++i) {
+    uint8_t c = s[i];
+    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+      out += (char)c;
+    } else {
+      out += '%';
+      out += hex[c >> 4];
+      out += hex[c & 15];
+    }
+  }
+  return out;
+}
