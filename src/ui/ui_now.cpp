@@ -63,11 +63,12 @@ void tint_anim_cb(void*, int32_t v) {
 }
 
 void set_tint(lv_color_t c) {
+  lv_anim_delete(&tint_to, nullptr);
   tint_from = lv_obj_get_style_bg_color(scr, LV_PART_MAIN);
   tint_to = c;
   lv_anim_t a;
   lv_anim_init(&a);
-  lv_anim_set_var(&a, scr);
+  lv_anim_set_var(&a, &tint_to);  // not `scr`: screen-load animations delete the screen's anims
   lv_anim_set_exec_cb(&a, tint_anim_cb);
   lv_anim_set_values(&a, 0, 255);
   lv_anim_set_duration(&a, 450);
@@ -98,7 +99,11 @@ void on_library(lv_event_t*) { ui_go(Screen::Library); }
 
 void on_seek(lv_event_t* e) {
   lv_event_code_t code = lv_event_get_code(e);
-  if (!pb.has_item || !pb.duration_ms) return;
+  bool release = code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST;
+  if (!pb.has_item || !pb.duration_ms) {
+    if (release) seeking = false;  // the track may have ended mid-drag
+    return;
+  }
   int32_t v = lv_slider_get_value(seek);
   uint32_t ms = (uint64_t)pb.duration_ms * v / 1000;
   if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
@@ -106,7 +111,7 @@ void on_seek(lv_event_t* e) {
     char buf[16];
     fmt_time(buf, sizeof buf, ms, false);
     lv_label_set_text(t_elapsed, buf);
-  } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+  } else if (release) {
     seeking = false;
     pb.progress_ms = ms;
     pb.stamp_ms = lv_tick_get();

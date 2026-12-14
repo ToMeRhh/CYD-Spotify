@@ -125,8 +125,14 @@ void model_set_status(AppPhase phase, const char* msg = nullptr);
 inline void scopy(char* dst, size_t n, const char* src) {
   if (!n) return;
   if (!src) src = "";
-  strncpy(dst, src, n - 1);
-  dst[n - 1] = 0;
+  size_t len = strlen(src);
+  if (len >= n) {
+    // Truncate on a UTF-8 character boundary.
+    len = n - 1;
+    while (len > 0 && ((uint8_t)src[len] & 0xC0) == 0x80) --len;
+  }
+  memcpy(dst, src, len);
+  dst[len] = 0;
 }
 #define SCOPY(dst, src) scopy((dst), sizeof(dst), (src))
 

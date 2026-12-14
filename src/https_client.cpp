@@ -15,6 +15,7 @@ void BodyStream::begin(NetworkClientSecure* c, int32_t content_length, bool chun
   chunked_ = chunked;
   timeout_ms_ = timeout_ms;
   pos_ = len_ = 0;
+  error_ = false;
   if (chunked) {
     remaining_ = 0;
     done_ = false;
@@ -41,7 +42,8 @@ bool BodyStream::next_chunk() {
   String line;
   for (;;) {
     int ch = raw_read_byte();
-    if (ch < 0) return false;
+    if (ch < 0) return fail();
+    if (line.length() > 64) return fail();
     if (ch == '\n') {
       line.trim();
       if (line.length()) break;  // skip the CRLF that trails the previous chunk
@@ -51,13 +53,15 @@ bool BodyStream::next_chunk() {
   }
   int semi = line.indexOf(';');
   if (semi >= 0) line = line.substring(0, semi);
-  remaining_ = strtol(line.c_str(), nullptr, 16);
+  char* end = nullptr;
+  remaining_ = strtol(line.c_str(), &end, 16);
+  if (end == line.c_str() || remaining_ < 0) return fail();
   if (remaining_ == 0) {
     // Consume optional trailers up to the blank line.
     String t;
     for (;;) {
       int ch = raw_read_byte();
-      if (ch < 0) break;
+      if (ch < 0) return fail();
       if (ch == '\n') {
         t.trim();
         if (t.isEmpty()) break;
@@ -89,13 +93,14 @@ bool BodyStream::fill() {
       if (n > 0) break;
     }
     if (!c_->connected() && c_->available() <= 0) {
-      done_ = true;
-      return false;
+      // A closed connection is only a normal end for bodies without a length.
+      if (remaining_ < 0 && !chunked_) {
+        done_ = true;
+        return false;
+      }
+      return fail();
     }
-    if ((int32_t)(millis() - deadline) > 0) {
-      done_ = true;
-      return false;
-    }
+    if ((int32_t)(millis() - deadline) > 0) return fail();
     delay(1);
   }
   pos_ = 0;
@@ -177,8 +182,13 @@ bool HttpsClient::read_line(String& out, uint32_t deadline) {
 
 int HttpsClient::request(const char* method, const String& path, const String& headers,
                          const char* content_type, const uint8_t* body, size_t body_len) {
-  // Leftovers of a previous response would corrupt this one.
+  // Leftovers of a previous response would corrupt this one: finish reading it,
+  // and if it couldn't be read cleanly, don't trust the connection any more.
   if (!body_.finished()) body_.drain();
+  if (body_.failed()) {
+    client_.stop();
+    body_.begin(nullptr, 0, false, TIMEOUT_MS);
+  }
   if (!keep_alive_) {
     client_.stop();
     keep_alive_ = true;

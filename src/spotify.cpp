@@ -20,6 +20,7 @@ HttpsClient images("i.scdn.co");
 String access_token;
 uint32_t token_expires_at = 0;  // millis()
 uint32_t rl_until = 0;
+String last_err;
 
 String random_verifier() {
   static const char* cs = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
@@ -95,7 +96,8 @@ void read_error(Result& r) {
   JsonDocument doc;
   if (!deserializeJson(doc, body)) {
     r.error = doc["error"]["message"] | "";
-    if (r.error.isEmpty()) r.error = doc["error"]["reason"] | "";
+    r.reason = doc["error"]["reason"] | "";
+    if (r.error.isEmpty()) r.error = r.reason;
   }
   log_w("API %d: %s", r.status, r.error.c_str());
 }
@@ -164,8 +166,15 @@ bool uris_array(const char* path, bool nested_track, String& out, int max, bool 
 // ---------------------------------------------------------------------------
 
 String auth_url(const String& state) {
-  String verifier = random_verifier();
-  settings_save_pkce_verifier(verifier);
+  // Reuse a recent verifier so a double tap (or a link prefetch) of the login
+  // button doesn't invalidate the login that's already in progress.
+  static uint32_t made_at = 0;
+  String verifier = settings_pkce_verifier();
+  if (verifier.isEmpty() || !made_at || millis() - made_at > 10 * 60 * 1000UL) {
+    verifier = random_verifier();
+    settings_save_pkce_verifier(verifier);
+    made_at = millis();
+  }
   String url = "https://accounts.spotify.com/authorize?response_type=code&client_id=";
   url += url_encode(g_settings.client_id);
   url += "&redirect_uri=" + url_encode(g_settings.redirect_uri);
@@ -224,12 +233,30 @@ bool ensure_token(bool* revoked) {
 
 uint32_t rate_limited_until() { return rl_until; }
 
+void close_connections() {
+  api.stop();
+  images.stop();
+  accounts.stop();
+}
+
 // ---------------------------------------------------------------------------
 // Generic call
 // ---------------------------------------------------------------------------
 
+static Result call_impl(const char* method, const String& path, const String& json_body, JsonDocument* doc,
+                        const JsonDocument* filter);
+
 Result call(const char* method, const String& path, const String& json_body, JsonDocument* doc,
             const JsonDocument* filter) {
+  Result r = call_impl(method, path, json_body, doc, filter);
+  if (!r.ok()) last_err = r.error;
+  return r;
+}
+
+const String& last_error() { return last_err; }
+
+static Result call_impl(const char* method, const String& path, const String& json_body, JsonDocument* doc,
+                        const JsonDocument* filter) {
   Result r;
   if (rl_until && (int32_t)(rl_until - millis()) > 0) {
     r.status = 429;
@@ -269,9 +296,23 @@ Result call(const char* method, const String& path, const String& json_body, Jso
       if (doc && st != 204) {
         DeserializationError de = filter ? deserializeJson(*doc, api.body(), DeserializationOption::Filter(*filter))
                                          : deserializeJson(*doc, api.body());
-        if (de && de != DeserializationError::EmptyInput) log_w("JSON %s: %s", path.c_str(), de.c_str());
+        if (de && de != DeserializationError::EmptyInput) {
+          // Partial data (out of memory, cut-off body) must not look like a valid answer.
+          log_w("JSON %s: %s", path.c_str(), de.c_str());
+          api.stop();
+          r.status = -4;
+          r.error = de == DeserializationError::NoMemory ? "Out of memory" : "Bad response from Spotify";
+          return r;
+        }
       }
       api.body().drain();
+      if (api.body().failed()) {
+        api.stop();
+        if (doc) {
+          r.status = -3;
+          r.error = "Network error";
+        }
+      }
       return r;
     }
     read_error(r);
@@ -426,7 +467,9 @@ bool download_image(const char* url, uint8_t** data, size_t* len) {
         if (!n) break;
         got += n;
       }
-      if (buf && got > 0 && client->body().finished()) {
+      bool complete = client->body().finished() && !client->body().failed() &&
+                      (client->content_length() < 0 || got == (size_t)client->content_length());
+      if (buf && got > 0 && complete) {
         *data = buf;
         *len = got;
         ok = true;
@@ -435,8 +478,7 @@ bool download_image(const char* url, uint8_t** data, size_t* len) {
       }
     }
   }
-  client->body().drain();
-  client->stop();  // art changes every few minutes; don't hold a second TLS session
+  client->stop();  // drops any unread rest; art changes every few minutes, so no keep-alive
   if (temp) {
     temp->stop();
     delete temp;

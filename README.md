@@ -54,7 +54,7 @@ redirect with PKCE, and the device page walks you through a single copy-and-past
 ## 2. Flash the firmware
 
 ```bash
-git clone https://github.com/<you>/CYD-Spotify.git
+git clone https://github.com/ToMeRhh/CYD-Spotify.git
 cd CYD-Spotify
 pio run -e cyd -t upload      # classic CYD (ILI9341)
 # pio run -e cyd2usb -t upload  # 2-USB variant (ST7789); use this if colours look inverted
@@ -126,11 +126,12 @@ which never leaves the device.
 | White screen or inverted colours | Flash the other environment (`cyd` ↔ `cyd2usb`) |
 | Taps land in the wrong place | Hold BOOT for ~1 s at power-on, or use *Recalibrate touch* on the web page |
 | "No active Spotify device" | Open Spotify on a phone, computer or speaker once; afterwards the display can wake it |
+| "Spotify: Check settings on developer.spotify.com/dashboard…" (403) | The account isn't allowed in your development-mode app: add its email under **User Management** in the dashboard |
 | "Spotify Premium is required" | Player control needs Premium (and so does the owner of a dev-mode app) |
 | `INVALID_CLIENT: Invalid redirect URI` | The dashboard's Redirect URI must match the device's exactly (default `http://127.0.0.1:8888/callback`) |
 | Linking failed / `invalid_grant` | Codes expire within minutes and work once. Tap *Log in* again and paste the new address |
 
-Serial logs are at 115200 baud (`pio device monitor`).
+Serial logs are at 115200 baud (`pio device monitor`). For more detail, build with `-DCORE_DEBUG_LEVEL=3` in `platformio.ini`; the log then shows free heap after linking and any album-art failures.
 
 ## How it works
 

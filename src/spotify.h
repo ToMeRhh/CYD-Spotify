@@ -23,12 +23,16 @@ bool ensure_token(bool* revoked = nullptr);
 struct Result {
   int status = 0;        // HTTP status, or <0 for transport errors
   String error;          // Spotify error message, if any
+  String reason;         // Spotify error reason code (player errors), e.g. NO_ACTIVE_DEVICE
   bool ok() const { return status >= 200 && status < 300; }
 };
 
 // Generic request. If `doc` is given the JSON body is parsed into it (with an optional filter).
 Result call(const char* method, const String& path, const String& json_body = String(),
             JsonDocument* doc = nullptr, const JsonDocument* filter = nullptr);
+
+// Message of the most recent failed call.
+const String& last_error();
 
 bool fetch_me(String& display_name, String& user_id);
 // Returns HTTP status: 200 = playing info, 204 = nothing active.
@@ -49,5 +53,7 @@ bool top_track_uris(String& json_array, int max);
 bool liked_track_uris(String& json_array, int max);
 
 uint32_t rate_limited_until();
+// Closes kept-alive TLS sessions (frees ~35 KB each), e.g. before decoding album art.
+void close_connections();
 
 }  // namespace spotify

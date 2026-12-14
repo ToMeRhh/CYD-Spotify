@@ -21,7 +21,14 @@ uint32_t next_poll = 0;
 uint32_t restart_at = 0;
 bool linked_flag = false;
 bool preload_library = false;  // load "For you" right after the first poll
-String last_art_url;
+String last_art_url;      // art currently published (or given up on)
+String art_attempt_url;   // art being retried
+uint8_t art_failures = 0;
+uint32_t art_retry_at = 0;
+uint32_t last_poll_error_toast = 0;
+String liked_checked_uri;  // item whose liked state we've been trying to read
+uint8_t liked_tries = 0;
+uint32_t wifi_retry_at = 0;  // retrying the saved network while the setup hotspot is up
 
 // After a command we trust our optimistic value for a moment, because Spotify's
 // state endpoint lags behind player commands.
@@ -49,7 +56,7 @@ void publish_playback() {
 
 void start_setup_ap(const char* why) {
   WiFi.disconnect(true);
-  WiFi.mode(WIFI_AP_STA);  // STA half is used for scanning networks
+  WiFi.mode(WIFI_AP_STA);  // STA half scans for networks and retries the saved one
   WiFi.softAP(SETUP_AP_SSID);
   delay(200);
   {
@@ -100,6 +107,8 @@ void go_ready() {
     SCOPY(g_model.user_name, name.c_str());
   }
   model_set_status(AppPhase::Ready);
+  log_i("ready: free heap %u, largest block %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
   next_poll = millis();
   preload_library = true;
 }
@@ -132,26 +141,60 @@ void start_session() {
 // Polling
 // ---------------------------------------------------------------------------
 
+void publish_art_clear() {
+  ModelGuard g;
+  free(g_model.art_pending);
+  g_model.art_pending = nullptr;
+  g_model.art_clear_pending = true;
+  g_model.v_art++;
+}
+
+void art_failed(const char* url) {
+  // Never leave the previous track's cover under a new title.
+  publish_art_clear();
+  if (++art_failures >= 3) {
+    last_art_url = url;  // give up on this image
+  } else {
+    art_retry_at = millis() + 5000UL * art_failures * art_failures;
+  }
+}
+
 void fetch_art(const char* url) {
-  last_art_url = url;
+  if (art_attempt_url != url) {
+    art_attempt_url = url;
+    art_failures = 0;
+    art_retry_at = 0;
+  }
+  if (art_retry_at && (int32_t)(millis() - art_retry_at) < 0) return;
+  art_retry_at = 0;
   if (!*url) {
-    ModelGuard g;
-    free(g_model.art_pending);
-    g_model.art_pending = nullptr;
-    g_model.art_clear_pending = true;
-    g_model.v_art++;
+    last_art_url = url;
+    publish_art_clear();
     return;
+  }
+  // TLS (~35 KB per session) + JPEG (~30 KB) + pixels (45 KB) is a lot for this chip:
+  // drop the kept-alive API session first when memory is tight.
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 90 * 1024 ||
+      heap_caps_get_free_size(MALLOC_CAP_8BIT) < 130 * 1024) {
+    spotify::close_connections();
   }
   uint8_t* jpg = nullptr;
   size_t len = 0;
   if (!spotify::download_image(url, &jpg, &len)) {
-    last_art_url = "";  // retry on next poll
+    log_w("art download failed (free %u, largest %u)", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+          (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    art_failed(url);
     return;
   }
   uint32_t color = 0;
   uint16_t* px = art_decode(jpg, len, &color);
   free(jpg);
-  if (!px) return;
+  if (!px) {
+    log_w("art decode failed (%u bytes)", (unsigned)len);
+    art_failed(url);
+    return;
+  }
+  last_art_url = url;
   ModelGuard g;
   free(g_model.art_pending);  // UI hasn't picked up the previous one; drop it
   g_model.art_pending = px;
@@ -175,6 +218,14 @@ void poll() {
   }
   if (status != 200 && status != 204) {
     next_poll = millis() + (status == 429 ? 10000 : 5000);
+    // Surface persistent API errors (e.g. 403 for an account not added to a
+    // development-mode app), at most once a minute.
+    if (status >= 400 && status != 429 &&
+        (!last_poll_error_toast || millis() - last_poll_error_toast > 60000)) {
+      last_poll_error_toast = millis();
+      const String& e = spotify::last_error();
+      model_toast("Spotify: %s", e.length() ? e.c_str() : String(status).c_str());
+    }
     return;
   }
 
@@ -195,7 +246,12 @@ void poll() {
 
   if (cur.has_device) settings_save_last_device(cur.device.id);
 
-  if (item_changed && cur.has_item && !cur.is_episode && !held(holds.liked)) {
+  if (liked_checked_uri != cur.item_uri) {
+    liked_checked_uri = cur.item_uri;
+    liked_tries = 0;
+  }
+  if (cur.has_item && !cur.is_episode && !cur.liked_known && !held(holds.liked) && liked_tries < 3) {
+    liked_tries++;
     bool liked;
     if (spotify::check_liked(cur.item_uri, liked)) {
       cur.liked = liked;
@@ -225,8 +281,12 @@ void poll() {
 // Commands
 // ---------------------------------------------------------------------------
 
+bool is_device_error(const spotify::Result& r) {
+  return r.status == 404 && (r.reason == "NO_ACTIVE_DEVICE" || r.error.indexOf("evice") >= 0 || r.error.isEmpty());
+}
+
 void toast_error(const spotify::Result& r, const char* what) {
-  if (r.status == 404) {
+  if (is_device_error(r)) {
     model_toast("No active Spotify device");
   } else if (r.status == 429) {
     model_toast("Spotify is busy \xE2\x80\x94 try again in a moment");
@@ -267,7 +327,7 @@ String device_query(const String& id) { return id.length() ? "?device_id=" + id 
 spotify::Result play_with_body(const String& body) {
   String dev = cur.has_device ? String(cur.device.id) : g_settings.last_device_id;
   spotify::Result r = spotify::call("PUT", "/me/player/play" + device_query(dev), body);
-  if (r.status == 404) {
+  if (is_device_error(r)) {
     String other = pick_device();
     if (other.isEmpty()) {
       r.error = "";
@@ -449,7 +509,13 @@ void cmd_load_library(LibTab tab, bool force) {
     g_model.v_lib[t]++;
   }
   LibList* tmp = (LibList*)calloc(1, sizeof(LibList));
-  if (!tmp) return;
+  if (!tmp) {
+    ModelGuard g;
+    g_model.lib[t].loading = false;
+    g_model.lib[t].error = true;
+    g_model.v_lib[t]++;
+    return;
+  }
   bool ok = false;
   if (tab == LibTab::ForYou) {
     // Playlist names are used to label recently played playlists.
@@ -557,6 +623,21 @@ void net_task(void*) {
       go_ready();
     }
 
+    // Saved network unreachable at boot (e.g. power cut, router still starting):
+    // keep the setup hotspot up but retry the saved network every minute.
+    if (g_model.phase == AppPhase::WifiSetup && g_settings.wifi_ssid.length()) {
+      if (WiFi.status() == WL_CONNECTED) {
+        log_i("saved Wi-Fi is back, restarting");
+        ESP.restart();
+      }
+      if (!wifi_retry_at) wifi_retry_at = millis() + 60000;
+      if ((int32_t)(millis() - wifi_retry_at) >= 0) {
+        wifi_retry_at = millis() + 60000;
+        // Don't disturb someone who is using the setup page right now.
+        if (WiFi.softAPgetStationNum() == 0) WiFi.begin(g_settings.wifi_ssid.c_str(), g_settings.wifi_pass.c_str());
+      }
+    }
+
     Command c;
     if (xQueueReceive(s_queue, &c, pdMS_TO_TICKS(15)) == pdTRUE) handle(c);
 
@@ -564,6 +645,7 @@ void net_task(void*) {
       bool connected = WiFi.status() == WL_CONNECTED;
       if (connected != was_connected) {
         was_connected = connected;
+        spotify::close_connections();  // sockets didn't survive the drop
         if (!connected) model_toast("Wi-Fi lost \xE2\x80\x94 reconnecting\xE2\x80\xA6");
         else poll_soon(0);
       }

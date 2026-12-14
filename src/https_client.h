@@ -17,17 +17,21 @@ class BodyStream : public Stream {
   // Read and discard the rest of the body so the connection can be reused.
   void drain();
   bool finished() const { return done_; }
+  // True if the body ended early (timeout, dropped connection, bad chunk framing).
+  bool failed() const { return error_; }
 
  private:
   friend class HttpsClient;
   void begin(NetworkClientSecure* c, int32_t content_length, bool chunked, uint32_t timeout_ms);
   bool fill();
   bool next_chunk();
+  bool fail() { done_ = error_ = true; return false; }
   int raw_read_byte();
 
   NetworkClientSecure* c_ = nullptr;
   bool chunked_ = false;
   bool done_ = true;
+  bool error_ = false;
   int64_t remaining_ = 0;  // in current chunk / whole body; -1 = until close
   uint32_t timeout_ms_ = 8000;
   uint8_t buf_[512];
