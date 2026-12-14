@@ -53,6 +53,8 @@ class HttpsClient {
   String body_string(size_t max_len = 4096);
   int32_t content_length() const { return content_length_; }
   uint32_t retry_after_s() const { return retry_after_; }
+  // Why the last request() returned a negative value, for error messages and logs.
+  const String& last_error() const { return last_error_; }
   void stop();
 
  private:
@@ -65,6 +67,7 @@ class HttpsClient {
   int32_t content_length_ = -1;
   uint32_t retry_after_ = 0;
   bool keep_alive_ = true;
+  String last_error_;
 };
 
 // Percent-encodes a string for use in URLs and form bodies.

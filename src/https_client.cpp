@@ -1,5 +1,7 @@
 #include "https_client.h"
 
+#include <WiFi.h>
+
 // Mozilla root CA bundle compiled into the Arduino-ESP32 core (ESP-IDF esp_crt_bundle).
 extern const uint8_t x509_crt_bundle_start[] asm("_binary_x509_crt_bundle_start");
 extern const uint8_t x509_crt_bundle_end[] asm("_binary_x509_crt_bundle_end");
@@ -154,10 +156,26 @@ void HttpsClient::stop() { client_.stop(); }
 bool HttpsClient::ensure_connected() {
   if (client_.connected()) return true;
   client_.stop();
+  if (WiFi.status() != WL_CONNECTED) {
+    last_error_ = "Wi-Fi not connected";
+    return false;
+  }
+  IPAddress ip;
+  if (!WiFi.hostByName(host_, ip)) {
+    last_error_ = String("DNS lookup of ") + host_ + " failed";
+    log_e("%s", last_error_.c_str());
+    return false;
+  }
   client_.setCACertBundle(x509_crt_bundle_start, x509_crt_bundle_end - x509_crt_bundle_start);
   client_.setHandshakeTimeout(12);
   if (!client_.connect(host_, 443, TIMEOUT_MS)) {
-    log_e("TLS connect to %s failed", host_);
+    char msg[96] = "";
+    int code = client_.lastError(msg, sizeof msg);
+    last_error_ = String("secure connection to ") + host_ + " failed: ";
+    last_error_ += code ? String(msg) + " (" + code + ")" : String("timed out or refused");
+    last_error_ += "; free memory " + String(ESP.getFreeHeap() / 1024) + " KB, largest block " +
+                   String(ESP.getMaxAllocHeap() / 1024) + " KB";
+    log_e("%s", last_error_.c_str());
     return false;
   }
   return true;
@@ -194,6 +212,7 @@ int HttpsClient::request(const char* method, const String& path, const String& h
     keep_alive_ = true;
   }
 
+  last_error_ = "";
   for (int attempt = 0; attempt < 2; ++attempt) {
     bool reused = client_.connected();
     if (!ensure_connected()) return -1;
@@ -229,8 +248,10 @@ int HttpsClient::request(const char* method, const String& path, const String& h
     uint32_t deadline = millis() + TIMEOUT_MS;
     if (ok) ok = read_line(line, deadline);
     if (!ok || !line.startsWith("HTTP/1.")) {
+      last_error_ = String("no response from ") + host_;
       client_.stop();
       if (reused) continue;  // stale keep-alive connection: retry once on a fresh one
+      log_e("%s", last_error_.c_str());
       return -2;
     }
     int status = line.substring(9, 12).toInt();
@@ -241,6 +262,8 @@ int HttpsClient::request(const char* method, const String& path, const String& h
     bool chunked = false;
     for (;;) {
       if (!read_line(line, deadline)) {
+        last_error_ = String("response from ") + host_ + " was cut off";
+        log_e("%s", last_error_.c_str());
         client_.stop();
         return -3;
       }

@@ -65,10 +65,14 @@ String query_param(const String& s, const char* name) {
 
 // Posts a form to accounts.spotify.com/api/token and stores the resulting tokens.
 bool token_request(const String& form, String& error, bool* revoked) {
-  int st = accounts.request("POST", "/api/token", String(), "application/x-www-form-urlencoded",
-                            (const uint8_t*)form.c_str(), form.length());
+  int st = -1;
+  for (int attempt = 0; attempt < 2 && st < 0; ++attempt) {
+    if (attempt) delay(1500);  // one retry: a hiccup shouldn't fail a login
+    st = accounts.request("POST", "/api/token", String(), "application/x-www-form-urlencoded",
+                          (const uint8_t*)form.c_str(), form.length());
+  }
   if (st < 0) {
-    error = "Network error";
+    error = "Couldn't reach Spotify (" + accounts.last_error() + ")";
     accounts.stop();
     return false;
   }
