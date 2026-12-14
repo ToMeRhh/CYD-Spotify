@@ -9,6 +9,16 @@ struct Settings {
   String redirect_uri;
   String refresh_token;
   String last_device_id;
+
+  // Screensaver & quiet hours. Plain ints: read by the UI task, written by the
+  // network task (web page), so no locking is needed.
+  String tz;                    // POSIX TZ string, e.g. "IST-2IDT,M3.4.4/26,M10.5.0"
+  bool saver_enabled;
+  uint16_t saver_delay_s;       // idle time before the screensaver starts
+  uint16_t photo_secs;          // how long each photo stays up
+  bool quiet_enabled;
+  uint16_t quiet_start;         // minutes after midnight, local time
+  uint16_t quiet_end;
 };
 
 extern Settings g_settings;
@@ -20,6 +30,8 @@ void settings_save_refresh_token(const String& token);
 void settings_save_last_device(const String& id);
 void settings_save_pkce_verifier(const String& v);
 String settings_pkce_verifier();
+void settings_save_display(bool saver_enabled, uint16_t saver_delay_s, uint16_t photo_secs, bool quiet_enabled,
+                           uint16_t quiet_start, uint16_t quiet_end, const String& tz);
 void settings_factory_reset();
 
 bool settings_get_touch_cal(uint16_t out[8]);

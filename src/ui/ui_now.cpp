@@ -314,3 +314,6 @@ void now_tick() {
   int32_t v = pb.duration_ms ? (int32_t)((uint64_t)p * 1000 / pb.duration_ms) : 0;
   if (lv_slider_get_value(seek) != v) lv_slider_set_value(seek, v, LV_ANIM_OFF);
 }
+
+bool ui_now_playing() { return has_pb && pb.has_item && pb.playing; }
+const uint16_t* ui_now_art() { return art_pixels; }

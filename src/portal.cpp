@@ -58,15 +58,23 @@ String esc(const String& s) {
   return o;
 }
 
-String page(const String& body) {
+String page_head() {
   String h;
-  h.reserve(body.length() + 2600);
+  h.reserve(2600);
   h += F("<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
          "<title>CYD Spotify</title><style>");
   h += FPSTR(CSS);
   h += F("</style></head><body><main><h1><i></i>CYD Spotify</h1>");
+  return h;
+}
+
+const char PAGE_FOOT[] = "</main></body></html>";
+
+String page(const String& body) {
+  String h = page_head();
+  h.reserve(h.length() + body.length() + 32);
   h += body;
-  h += F("</main></body></html>");
+  h += PAGE_FOOT;
   return h;
 }
 
@@ -193,6 +201,8 @@ void handle_sta_root() {
       }
     }
   }
+  b += F("<a class='card' href=/display style='display:block;text-decoration:none;color:inherit'>"
+         "<h2>Screen &amp; photos &rarr;</h2><p class=muted style='margin:0'>Photo screensaver, quiet hours, time zone</p></a>");
   b += F("<details class=card><summary>Device</summary><p class=muted>Wi-Fi <b>");
   b += esc(g_settings.wifi_ssid);
   b += F("</b> &middot; IP ");
@@ -294,6 +304,11 @@ void handle_not_found() {
 
 }  // namespace
 
+String portal_page(const String& body) { return page(body); }
+String portal_page_head() { return page_head(); }
+const char* portal_page_foot() { return PAGE_FOOT; }
+String portal_esc(const String& s) { return esc(s); }
+
 void portal_begin(bool ap_mode) {
   if (started) return;
   started = true;
@@ -316,6 +331,7 @@ void portal_begin(bool ap_mode) {
     server.on("/restart", HTTP_POST, handle_restart);
     server.on("/forget-wifi", HTTP_POST, handle_forget_wifi);
     server.on("/factory", HTTP_POST, handle_factory);
+    portal_display_routes(server);
   }
   server.onNotFound(handle_not_found);
   server.begin();

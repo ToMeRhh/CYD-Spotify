@@ -10,6 +10,89 @@
 
 namespace {
 
+// XPT2046 read over bit-banged SPI. The CYD wires touch to pins that would need
+// the SPI3 peripheral, which the SD card slot needs too; doing touch in software
+// leaves SPI3 free for the SD card. Same protocol and filtering as
+// lgfx::Touch_XPT2046, so LovyanGFX's calibration keeps working.
+class TouchXPT2046Soft : public lgfx::ITouch {
+ public:
+  TouchXPT2046Soft() {
+    _cfg.x_min = TOUCH_X_MIN;
+    _cfg.x_max = TOUCH_X_MAX;
+    _cfg.y_min = TOUCH_Y_MIN;
+    _cfg.y_max = TOUCH_Y_MAX;
+  }
+
+  bool init() override {
+    pinMode(PIN_TOUCH_CS, OUTPUT);
+    digitalWrite(PIN_TOUCH_CS, HIGH);
+    pinMode(PIN_TOUCH_SCLK, OUTPUT);
+    digitalWrite(PIN_TOUCH_SCLK, LOW);
+    pinMode(PIN_TOUCH_MOSI, OUTPUT);
+    pinMode(PIN_TOUCH_MISO, INPUT);
+    pinMode(PIN_TOUCH_IRQ, INPUT);
+    return true;
+  }
+  void wakeup() override {}
+  void sleep() override {}
+
+  uint_fast8_t getTouchRaw(lgfx::touch_point_t* tp, uint_fast8_t count) override {
+    if (!count) return 0;
+    tp->size = 0;
+    if (digitalRead(PIN_TOUCH_IRQ)) return 0;  // IRQ is low while pressed
+
+    uint8_t data[57];
+    memset(data, 0, 8);
+    data[0] = 0x91;
+    data[2] = 0xB1;
+    data[4] = 0xD1;
+    data[6] = 0xC1;
+    data[56] = 0x80;  // power down afterwards
+    memcpy(&data[8], data, 8);
+    memcpy(&data[16], data, 16);
+    memcpy(&data[32], data, 24);
+
+    digitalWrite(PIN_TOUCH_CS, LOW);
+    for (int i = 0; i < 57; ++i) data[i] = transfer(data[i]);
+    digitalWrite(PIN_TOUCH_CS, HIGH);
+
+    size_t ix = 0, iy = 0, iz = 0;
+    uint_fast16_t xt[7], yt[7], zt[7];
+    for (size_t j = 0; j < 7; ++j) {
+      const uint8_t* d = &data[j * 8];
+      int x = (d[5] << 8 | d[6]) >> 3;
+      int y = (d[1] << 8 | d[2]) >> 3;
+      int z = 0x3200 + y - x + (((d[3] << 8 | d[4]) - (d[7] << 8 | d[8])) >> 1);
+      if (x > 128 && x <= 3968) xt[ix++] = x;
+      if (y > 128 && y <= 3968) yt[iy++] = y;
+      if (z > 0) zt[iz++] = z;
+    }
+    if (ix < 3 || iy < 3 || iz < 3) return 0;
+    std::sort(xt, xt + ix);
+    std::sort(yt, yt + iy);
+    std::sort(zt, zt + iz);
+    tp->x = xt[ix >> 1];
+    tp->y = yt[iy >> 1];
+    tp->size = zt[iz >> 1] >> 8;
+    return tp->size ? 1 : 0;
+  }
+
+ private:
+  // SPI mode 0, MSB first, ~1 MHz (XPT2046 max is 2.5 MHz).
+  static uint8_t transfer(uint8_t out) {
+    uint8_t in = 0;
+    for (int b = 7; b >= 0; --b) {
+      digitalWrite(PIN_TOUCH_MOSI, (out >> b) & 1);
+      delayMicroseconds(1);
+      digitalWrite(PIN_TOUCH_SCLK, HIGH);
+      in = (in << 1) | digitalRead(PIN_TOUCH_MISO);
+      delayMicroseconds(1);
+      digitalWrite(PIN_TOUCH_SCLK, LOW);
+    }
+    return in;
+  }
+};
+
 class LGFX : public lgfx::LGFX_Device {
 #if defined(CYD_PANEL_ST7789)
   lgfx::Panel_ST7789 panel_;
@@ -18,7 +101,7 @@ class LGFX : public lgfx::LGFX_Device {
 #endif
   lgfx::Bus_SPI bus_;
   lgfx::Light_PWM light_;
-  lgfx::Touch_XPT2046 touch_;
+  TouchXPT2046Soft touch_;
 
  public:
   LGFX() {
@@ -77,14 +160,8 @@ class LGFX : public lgfx::LGFX_Device {
       cfg.y_min = TOUCH_Y_MIN;
       cfg.y_max = TOUCH_Y_MAX;
       cfg.pin_int = PIN_TOUCH_IRQ;
-      cfg.bus_shared = false;
       cfg.offset_rotation = 0;
-      cfg.spi_host = SPI3_HOST;  // VSPI, separate pins from the panel
-      cfg.freq = 1000000;
-      cfg.pin_sclk = PIN_TOUCH_SCLK;
-      cfg.pin_mosi = PIN_TOUCH_MOSI;
-      cfg.pin_miso = PIN_TOUCH_MISO;
-      cfg.pin_cs = PIN_TOUCH_CS;
+      cfg.spi_host = -1;  // unused: bit-banged
       touch_.config(cfg);
       panel_.setTouch(&touch_);
     }
@@ -188,6 +265,15 @@ void display_init() {
 
 void display_set_brightness(uint8_t level) { tft.setBrightness(level); }
 
+lgfx::LGFX_Device& display_gfx() { return tft; }
+
+bool display_touched() {
+  uint16_t x, y;
+  return tft.getTouch(&x, &y) > 0;
+}
+
+void display_swallow_touch() { wake_swallow = true; }
+
 void display_note_activity() {
   last_activity = millis();
   if (dimmed) display_set_dimmed(false);
@@ -197,8 +283,8 @@ uint32_t display_idle_ms() { return millis() - last_activity; }
 
 bool display_is_dimmed() { return dimmed; }
 
-void display_set_dimmed(bool d) {
+void display_set_dimmed(bool d, bool apply_brightness) {
   if (d == dimmed) return;
   dimmed = d;
-  tft.setBrightness(d ? BRIGHTNESS_DIM : BRIGHTNESS_ON);
+  if (apply_brightness) tft.setBrightness(d ? BRIGHTNESS_DIM : BRIGHTNESS_ON);
 }

@@ -9,6 +9,8 @@
 #include "display.h"
 #include "model.h"
 #include "net.h"
+#include "photos.h"
+#include "screensaver.h"
 #include "settings.h"
 #include "ui/ui.h"
 
@@ -35,13 +37,17 @@ void setup() {
   settings_load();
   check_boot_button();
   model_init();
+  photos_begin();  // SD card on SPI3 (touch is bit-banged, so they don't collide)
   display_init();
   ui_init();
   net_start();
 }
 
 void loop() {
-  uint32_t wait = lv_timer_handler();
+  uint32_t wait = 10;
+  // While the screensaver owns the panel, LVGL must not render over it.
+  if (!saver_active()) wait = lv_timer_handler();
   ui_update();
+  saver_loop();
   delay(min<uint32_t>(wait, 10));
 }

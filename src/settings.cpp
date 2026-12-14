@@ -25,7 +25,15 @@ void settings_load() {
   g_settings.redirect_uri = prefs.getString("redirect", DEFAULT_REDIRECT_URI);
   g_settings.refresh_token = prefs.getString("refresh", "");
   g_settings.last_device_id = prefs.getString("last_dev", "");
+  g_settings.tz = prefs.getString("tz", "UTC0");
+  g_settings.saver_enabled = prefs.getBool("saver_on", true);
+  g_settings.saver_delay_s = prefs.getUShort("saver_delay", 180);
+  g_settings.photo_secs = prefs.getUShort("photo_secs", 20);
+  g_settings.quiet_enabled = prefs.getBool("quiet_on", false);
+  g_settings.quiet_start = prefs.getUShort("quiet_from", 23 * 60);
+  g_settings.quiet_end = prefs.getUShort("quiet_to", 7 * 60);
   prefs.end();
+  if (g_settings.tz.isEmpty()) g_settings.tz = "UTC0";
   if (g_settings.redirect_uri.isEmpty()) g_settings.redirect_uri = DEFAULT_REDIRECT_URI;
 }
 
@@ -57,6 +65,26 @@ void settings_save_last_device(const String& id) {
   if (id.isEmpty() || id == g_settings.last_device_id) return;
   g_settings.last_device_id = id;
   put("last_dev", id);
+}
+
+void settings_save_display(bool saver_enabled, uint16_t saver_delay_s, uint16_t photo_secs, bool quiet_enabled,
+                           uint16_t quiet_start, uint16_t quiet_end, const String& tz) {
+  g_settings.saver_enabled = saver_enabled;
+  g_settings.saver_delay_s = constrain(saver_delay_s, 30, 3600);
+  g_settings.photo_secs = constrain(photo_secs, 3, 3600);
+  g_settings.quiet_enabled = quiet_enabled;
+  g_settings.quiet_start = quiet_start % (24 * 60);
+  g_settings.quiet_end = quiet_end % (24 * 60);
+  if (tz.length()) g_settings.tz = tz;
+  prefs.begin(NS, false);
+  prefs.putBool("saver_on", g_settings.saver_enabled);
+  prefs.putUShort("saver_delay", g_settings.saver_delay_s);
+  prefs.putUShort("photo_secs", g_settings.photo_secs);
+  prefs.putBool("quiet_on", g_settings.quiet_enabled);
+  prefs.putUShort("quiet_from", g_settings.quiet_start);
+  prefs.putUShort("quiet_to", g_settings.quiet_end);
+  prefs.putString("tz", g_settings.tz);
+  prefs.end();
 }
 
 void settings_save_pkce_verifier(const String& v) { put("pkce", v); }

@@ -4,9 +4,11 @@
 #include <WiFi.h>
 
 #include "art.h"
+#include "clock.h"
 #include "display.h"
 #include "https_client.h"
 #include "portal.h"
+#include "screensaver.h"
 #include "settings.h"
 #include "spotify.h"
 
@@ -88,6 +90,7 @@ bool connect_sta() {
   }
   MDNS.begin(DEVICE_HOSTNAME);
   MDNS.addService("http", "tcp", 80);
+  clock_begin();  // NTP, for quiet hours and the screensaver clock
   return true;
 }
 
@@ -211,7 +214,7 @@ void handle_unauthorized() {
 void poll() {
   PlaybackState st;
   int status = spotify::fetch_playback(st);
-  uint32_t interval = display_is_dimmed() ? POLL_IDLE_MS : POLL_ACTIVE_MS;
+  uint32_t interval = (display_is_dimmed() || saver_active()) ? POLL_IDLE_MS : POLL_ACTIVE_MS;
   if (status == 401) {
     handle_unauthorized();
     return;

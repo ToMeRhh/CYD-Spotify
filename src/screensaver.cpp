@@ -1,0 +1,361 @@
+#include "screensaver.h"
+
+#include <Arduino.h>
+#include <FS.h>
+#define LGFX_USE_V1
+#include <LovyanGFX.hpp>
+#include <lvgl.h>
+#include <time.h>
+
+#include <algorithm>
+#include <vector>
+
+#include "clock.h"
+#include "config.h"
+#include "display.h"
+#include "model.h"
+#include "photos.h"
+#include "settings.h"
+#include "ui/ui.h"
+
+namespace {
+
+enum class Mode : uint8_t { Off, Photos, Dark };
+enum class Indicator : uint8_t { None, Art, Equalizer };
+
+constexpr uint8_t BRIGHTNESS_SAVER = 210;
+constexpr uint8_t BRIGHTNESS_NIGHT = 70;  // screen woken by a tap during quiet hours
+constexpr int MAX_DECODE_TRIES = 3;     // per photo change (e.g. SD card pulled)
+constexpr int THUMB = 64;           // album art thumbnail edge
+constexpr int CARD_PAD = 6;
+constexpr int ART_CARD = THUMB + 2 * CARD_PAD;
+constexpr int EQ_CARD = 44;
+constexpr int MARGIN = 10;
+constexpr uint16_t CARD_COLOR = 0x0841;  // near-black
+constexpr uint16_t EQ_COLOR = 0x1EEC;    // Spotify-ish green in RGB565
+
+volatile bool s_active = false;
+Mode mode = Mode::Off;
+
+// Slideshow
+std::vector<String> order;
+size_t next_index = 0;
+uint32_t list_version = 0;
+String current_photo;  // "" = clock fallback
+uint32_t next_change = 0;
+int corner = 0;
+
+// Music indicator
+Indicator shown = Indicator::None;
+const uint16_t* shown_art = nullptr;
+int ind_x = 0, ind_y = 0;
+uint32_t next_eq_frame = 0;
+uint8_t eq_level[4] = {6, 14, 10, 18};
+uint16_t* thumb = nullptr;  // THUMB*THUMB, allocated only while the screensaver runs
+bool panel_asleep = false;
+bool night_brightness = false;  // woken by a tap during quiet hours
+
+uint32_t next_quiet_check = 0;
+bool quiet_cached = false;
+
+lgfx::LGFX_Device& gfx() { return display_gfx(); }
+
+// Streams a photo from the file system into the JPEG decoder.
+struct FileWrapper : public lgfx::DataWrapper {
+  explicit FileWrapper(fs::File& f) : file(f) { need_transaction = false; }
+  int read(uint8_t* buf, uint32_t len) override { return file.read(buf, len); }
+  void skip(int32_t offset) override { file.seek(offset, fs::SeekCur); }
+  bool seek(uint32_t offset) override { return file.seek(offset); }
+  void close() override { file.close(); }
+  int32_t tell() override { return file.position(); }
+  fs::File& file;
+};
+
+void fade_to(uint8_t target) {
+  int b = gfx().getBrightness();
+  int step = target > b ? 15 : -15;
+  while (b != target) {
+    b += step;
+    if ((step > 0 && b > target) || (step < 0 && b < target)) b = target;
+    gfx().setBrightness(b);
+    delay(8);
+  }
+}
+
+bool draw_photo(const String& name) {
+  fs::FS* fs = photos_fs();
+  if (!fs) return false;
+  fs::File f = fs->open(photos_path(name), "r");
+  if (!f) return false;
+  FileWrapper w(f);
+  gfx().fillScreen(TFT_BLACK);
+  // Scale 0 = fit inside the screen, so a photo that didn't come from the web
+  // page still decodes quickly (TJpgDec's 1/2..1/8 modes) and centred.
+  bool ok = gfx().drawJpg(&w, SCREEN_W / 2, SCREEN_H / 2, SCREEN_W, SCREEN_H, 0, 0, 0.0f, 0.0f, lgfx::middle_center);
+  f.close();
+  return ok;
+}
+
+void draw_clock() {
+  gfx().fillScreen(TFT_BLACK);
+  String t = clock_text();
+  if (t.isEmpty()) return;
+  // Drift to a new random spot every time so nothing stays lit in one place.
+  gfx().setFont(&fonts::FreeSansBold24pt7b);
+  gfx().setTextSize(1.4f);
+  gfx().setTextDatum(lgfx::middle_center);
+  gfx().setTextColor(lgfx::color565(150, 150, 158));
+  int w = gfx().textWidth(t.c_str()), h = gfx().fontHeight();
+  int x = random(w / 2 + MARGIN, SCREEN_W - w / 2 - MARGIN);
+  int y = random(h / 2 + MARGIN, SCREEN_H - h / 2 - MARGIN);
+  gfx().drawString(t.c_str(), x, y);
+  gfx().setTextSize(1);
+}
+
+void place_indicator(int size) {
+  // Rotate through the four corners (one per photo) to avoid burn-in.
+  ind_x = (corner == 1 || corner == 2) ? SCREEN_W - size - MARGIN : MARGIN;
+  ind_y = (corner >= 2) ? SCREEN_H - size - MARGIN : MARGIN;
+}
+
+void panel_wake() {
+  if (!panel_asleep) return;
+  gfx().wakeup();
+  delay(120);  // ILI9341/ST7789 need time after Sleep Out before the next commands
+  panel_asleep = false;
+}
+
+void build_thumb(const uint16_t* art) {
+  // Box-filter ART_SIZE -> THUMB, then round the corners into the card colour.
+  for (int oy = 0; oy < THUMB; ++oy) {
+    int sy0 = oy * ART_SIZE / THUMB, sy1 = max(sy0 + 1, (oy + 1) * ART_SIZE / THUMB);
+    for (int ox = 0; ox < THUMB; ++ox) {
+      int sx0 = ox * ART_SIZE / THUMB, sx1 = max(sx0 + 1, (ox + 1) * ART_SIZE / THUMB);
+      uint32_t r = 0, g = 0, b = 0, n = 0;
+      for (int sy = sy0; sy < sy1; ++sy)
+        for (int sx = sx0; sx < sx1; ++sx) {
+          uint16_t c = art[sy * ART_SIZE + sx];
+          r += c >> 11, g += (c >> 5) & 63, b += c & 31, n++;
+        }
+      thumb[oy * THUMB + ox] = ((r / n) << 11) | ((g / n) << 5) | (b / n);
+    }
+  }
+  constexpr int R = 8;
+  for (int y = 0; y < R; ++y)
+    for (int x = 0; x < R; ++x) {
+      int dx = R - x, dy = R - y;
+      if (dx * dx + dy * dy <= R * R) continue;
+      thumb[y * THUMB + x] = CARD_COLOR;
+      thumb[y * THUMB + (THUMB - 1 - x)] = CARD_COLOR;
+      thumb[(THUMB - 1 - y) * THUMB + x] = CARD_COLOR;
+      thumb[(THUMB - 1 - y) * THUMB + (THUMB - 1 - x)] = CARD_COLOR;
+    }
+}
+
+void draw_art_indicator(const uint16_t* art) {
+  if (!thumb) return;
+  build_thumb(art);
+  gfx().fillRoundRect(ind_x, ind_y, ART_CARD, ART_CARD, 12, CARD_COLOR);
+  gfx().pushImage(ind_x + CARD_PAD, ind_y + CARD_PAD, THUMB, THUMB, (lgfx::rgb565_t*)thumb);
+}
+
+void draw_eq_frame() {
+  // Four bars that wander smoothly towards random targets.
+  for (auto& lv : eq_level) {
+    int target = random(4, 27);
+    lv = (lv + target) / 2;
+  }
+  const int bw = 5, gap = 3, maxh = 26;
+  int x0 = ind_x + (EQ_CARD - (4 * bw + 3 * gap)) / 2;
+  int base = ind_y + (EQ_CARD + maxh) / 2;
+  gfx().startWrite();
+  gfx().fillRect(x0, base - maxh, 4 * bw + 3 * gap, maxh, CARD_COLOR);
+  for (int i = 0; i < 4; ++i) gfx().fillRect(x0 + i * (bw + gap), base - eq_level[i], bw, eq_level[i], EQ_COLOR);
+  gfx().endWrite();
+}
+
+void draw_eq_indicator() {
+  gfx().fillRoundRect(ind_x, ind_y, EQ_CARD, EQ_CARD, 12, CARD_COLOR);
+  draw_eq_frame();
+}
+
+Indicator wanted_indicator(const uint16_t** art) {
+  *art = thumb ? ui_now_art() : nullptr;  // no thumbnail memory: fall back to the equalizer
+  if (!ui_now_playing()) return Indicator::None;
+  return *art ? Indicator::Art : Indicator::Equalizer;
+}
+
+// Draws the background (photo or clock) plus the indicator, with a backlight fade.
+void render(bool advance) {
+  if (list_version != photos_version()) {
+    list_version = photos_version();
+    order = photos_list();
+    for (size_t i = order.size(); i > 1; --i) std::swap(order[i - 1], order[esp_random() % i]);
+    next_index = 0;
+  }
+  fade_to(0);
+  bool drawn = false;
+  if (advance) {
+    current_photo = "";
+    size_t max_tries = min<size_t>(order.size(), MAX_DECODE_TRIES);
+    for (size_t tries = 0; tries < max_tries && !drawn; ++tries) {
+      const String& name = order[next_index++ % order.size()];
+      drawn = draw_photo(name);
+      if (drawn) current_photo = name;
+    }
+    corner = (corner + 1) % 4;
+  } else if (current_photo.length()) {
+    drawn = draw_photo(current_photo);
+  }
+  if (!drawn) {
+    current_photo = "";
+    draw_clock();
+  }
+
+  const uint16_t* art;
+  shown = wanted_indicator(&art);
+  shown_art = art;
+  if (shown == Indicator::Art) {
+    place_indicator(ART_CARD);
+    draw_art_indicator(art);
+  } else if (shown == Indicator::Equalizer) {
+    place_indicator(EQ_CARD);
+    draw_eq_indicator();
+  }
+  fade_to(BRIGHTNESS_SAVER);
+  uint32_t hold = g_settings.photo_secs * 1000UL;
+  if (current_photo.isEmpty()) {
+    // Clock fallback: move it right after the minute changes.
+    time_t now = time(nullptr);
+    hold = clock_valid() ? (60 - now % 60) * 1000UL + 200 : 10000UL;
+  }
+  next_change = millis() + hold;
+}
+
+void update_indicator() {
+  const uint16_t* art;
+  Indicator want = wanted_indicator(&art);
+  if (want == shown && (want != Indicator::Art || art == shown_art)) {
+    if (shown == Indicator::Equalizer && (int32_t)(millis() - next_eq_frame) >= 0) {
+      next_eq_frame = millis() + 110;
+      draw_eq_frame();
+    }
+    return;
+  }
+  if (want == Indicator::Art && shown == Indicator::Art) {
+    // New track: replace the thumbnail in place.
+    shown_art = art;
+    draw_art_indicator(art);
+    return;
+  }
+  // Indicator appears, disappears or changes size: repaint the current photo.
+  render(false);
+}
+
+void enter_photos() {
+  mode = Mode::Photos;
+  s_active = true;
+  display_set_dimmed(false, false);  // clear the flag without flashing the LVGL screen
+  if (!thumb) thumb = (uint16_t*)malloc(THUMB * THUMB * sizeof(uint16_t));
+  panel_wake();
+  render(true);
+}
+
+void enter_dark() {
+  bool was_active = s_active;
+  mode = Mode::Dark;
+  s_active = true;
+  if (was_active) fade_to(0);
+  gfx().setBrightness(0);
+  gfx().fillScreen(TFT_BLACK);
+  gfx().sleep();  // panel off too; backlight is already off
+  panel_asleep = true;
+  current_photo = "";
+  shown = Indicator::None;
+}
+
+// `to_now_playing` is false when the app left the Ready state (e.g. the Spotify
+// link was revoked): then the UI is already on its way to the setup screen.
+void exit_saver(bool to_now_playing, bool quiet) {
+  panel_wake();
+  mode = Mode::Off;
+  s_active = false;
+  free(thumb);
+  thumb = nullptr;
+  shown = Indicator::None;
+  display_swallow_touch();  // the waking tap must not press a button
+  if (to_now_playing) ui_resume_now_playing();
+  else ui_repaint();
+  lv_refr_now(nullptr);  // paint the UI while the backlight still shows the photo dimly
+  display_note_activity();
+  display_set_dimmed(false, false);
+  display_set_brightness(quiet ? BRIGHTNESS_NIGHT : BRIGHTNESS_ON);
+  night_brightness = quiet;
+}
+
+bool in_quiet_hours() {
+  if ((int32_t)(millis() - next_quiet_check) >= 0) {
+    next_quiet_check = millis() + 1000;
+    quiet_cached = clock_in_quiet_hours();
+  }
+  return quiet_cached;
+}
+
+}  // namespace
+
+bool saver_active() { return s_active; }
+
+void saver_loop() {
+  clock_poll();
+  bool ready = g_model.phase == AppPhase::Ready;
+  bool quiet = in_quiet_hours();
+  if (mode != Mode::Off && display_touched()) {
+    exit_saver(ready, quiet);
+    return;
+  }
+
+  uint32_t idle = display_idle_ms();
+  uint32_t saver_delay = g_settings.saver_delay_s * 1000UL;
+  // At night, go dark sooner after a tap: at most a minute.
+  uint32_t quiet_delay = min<uint32_t>(saver_delay, 60000UL);
+
+  switch (mode) {
+    case Mode::Off:
+      if (night_brightness && !quiet) {
+        night_brightness = false;
+        display_set_brightness(BRIGHTNESS_ON);
+      }
+      // Quiet hours apply in every state (also while waiting for Wi-Fi or a re-link);
+      // the slideshow and dimming only once the app is running normally.
+      if (quiet && idle >= quiet_delay) {
+        enter_dark();
+      } else if (ready && !quiet && g_settings.saver_enabled && idle >= saver_delay) {
+        enter_photos();
+      } else if (ready && !g_settings.saver_enabled && !ui_now_playing() && idle >= DIM_AFTER_MS) {
+        display_set_dimmed(true);
+      }
+      break;
+
+    case Mode::Photos:
+      if (!ready) {
+        exit_saver(false, quiet);
+      } else if (quiet) {
+        enter_dark();
+      } else if (!g_settings.saver_enabled) {
+        exit_saver(true, quiet);
+      } else if ((int32_t)(millis() - next_change) >= 0) {
+        render(true);
+      } else {
+        update_indicator();
+      }
+      break;
+
+    case Mode::Dark:
+      if (!quiet) {
+        // Quiet hours are over: back to the slideshow (or the normal screen).
+        if (ready && g_settings.saver_enabled) enter_photos();
+        else exit_saver(ready, false);
+      }
+      break;
+  }
+}

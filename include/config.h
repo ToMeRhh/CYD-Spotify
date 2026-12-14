@@ -16,6 +16,12 @@
 #define PIN_TOUCH_CS   33
 #define PIN_TOUCH_IRQ  36
 
+// microSD slot (uses the SPI3/VSPI peripheral)
+#define PIN_SD_SCLK 18
+#define PIN_SD_MISO 19
+#define PIN_SD_MOSI 23
+#define PIN_SD_CS   5
+
 #define PIN_LED_R 4
 #define PIN_LED_G 16
 #define PIN_LED_B 17
@@ -44,6 +50,10 @@
 #define BRIGHTNESS_DIM     18
 
 #define ART_SIZE           150    // album art edge length in pixels
+
+#define PHOTO_MAX_BYTES    (120 * 1024)  // per uploaded photo (the web page makes ~30-60 KB)
+#define PHOTO_MAX_COUNT    200
+#define PHOTO_DIR          "/photos"
 
 #define SPOTIFY_SCOPES \
   "user-read-playback-state user-modify-playback-state user-read-currently-playing " \

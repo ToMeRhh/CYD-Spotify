@@ -170,6 +170,20 @@ void ui_go(Screen s) {
 // Init / update
 // ---------------------------------------------------------------------------
 
+void ui_repaint() {
+  lv_obj_invalidate(lv_screen_active());
+  lv_obj_invalidate(lv_layer_top());
+}
+
+void ui_resume_now_playing() {
+  // Never override the setup / re-link screen.
+  if (current != Screen::Setup && current != Screen::Now) {
+    current = Screen::Now;
+    lv_screen_load(screens[(int)Screen::Now]);
+  }
+  ui_repaint();
+}
+
 void ui_init() {
   lv_display_t* d = lv_display_get_default();
   lv_theme_t* th = lv_theme_default_init(d, COL_ACCENT, COL_ACCENT, true, &font_text_14);
@@ -243,7 +257,5 @@ void ui_update() {
   if (now - last_tick >= 250) {
     last_tick = now;
     now_tick();
-    // Dim the backlight when idle and nothing is playing.
-    if (phase == AppPhase::Ready && !pb.playing && display_idle_ms() > DIM_AFTER_MS) display_set_dimmed(true);
   }
 }

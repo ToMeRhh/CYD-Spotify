@@ -9,7 +9,9 @@ It runs on the board on its own: Wi-Fi straight to the Spotify Web API, with no 
 - **Spotify Connect**: move playback to any of your devices. If nothing is playing, it wakes the device you last used.
 - **Setup from your phone**: scan a QR code to join the setup hotspot, then scan another to link your account. No passwords or tokens are compiled into the firmware.
 - **Modern auth**: Authorization Code with PKCE. There's no client secret on the device, and redirect URIs follow Spotify's 2025 rules.
-- Inter typeface with Latin-extended and Hebrew glyphs (RTL aware), Material Icons, and a dim screen when idle.
+- **Photo screensaver**: upload photos from your phone (cropped to the screen in the browser). They're stored on the SD card, or in flash if there's no card. While music plays, a small album-art thumbnail sits in a corner.
+- **Quiet hours**: the screen turns fully off at night (for example 23:00–07:00), in your time zone via NTP. A tap still wakes it.
+- Inter typeface with Latin-extended and Hebrew glyphs (RTL aware) and Material Icons.
 
 ```
 ┌───────────────────────────────────────────┐
@@ -87,7 +89,27 @@ That's it. The refresh token is kept in flash, so you only do this once.
 | Library | Switch tabs at the top; tap the active tab again to refresh; tap an item to play it |
 | Devices | Volume slider and ± buttons; tap a device to move playback there |
 
-The screen dims after 90 s of inactivity while nothing is playing. Touch it to wake it.
+After a few minutes without touches the **photo screensaver** starts, whether or not music is playing. Tap anywhere to go back to Now Playing.
+(If you turn the screensaver off, the screen instead dims after 90 s when nothing is playing.)
+
+## Photo screensaver & quiet hours
+
+Open the device page and tap **Screen & photos**.
+
+- **Photos.** Tap **Add photos** and pick one or several. Each one opens in a small editor: drag to position it and use the
+  zoom slider. It's cropped to exactly 320×240 in your browser and uploaded as a ~30–60 KB JPEG.
+  - With a **microSD card** in the slot *at power-on*, photos go to `/photos` on the card. Use FAT32 (cards up to 32 GB);
+    exFAT cards (64 GB and up, as shipped) aren't supported, and the device falls back to flash.
+  - Without one, they're stored in the board's flash (about 1.5 MB, roughly 30–40 photos).
+  - With no photos at all, the screensaver shows a clock that moves to a new spot every minute.
+  - Up to 200 photos. Only 320×240 baseline JPEGs are accepted, which is what the page produces.
+- **Screensaver settings.** Choose how long to wait before it starts (30 s to 30 min) and how long each photo stays up (5 s to 10 min).
+- **Music indicator.** While Spotify is playing, the album art shows as a small thumbnail in a corner, or a small
+  equalizer animation if the art hasn't loaded. It moves to another corner with each photo so nothing stays lit in one spot.
+- **Quiet hours.** Set a range such as 23:00 → 07:00 and your time zone. During quiet hours the backlight and panel
+  switch fully off. A tap wakes the screen (at a dimmer, night-time brightness), and it goes dark again after a minute without touches.
+  Quiet hours also apply while the display is waiting for Wi-Fi or for you to re-link Spotify. When quiet hours end,
+  the slideshow resumes. The device sets its clock over NTP; the page shows the device's current time so you can check the time zone.
 
 ### About "recommended stations"
 
@@ -127,9 +149,14 @@ which never leaves the device.
 | Taps land in the wrong place | Hold BOOT for ~1 s at power-on, or use *Recalibrate touch* on the web page |
 | "No active Spotify device" | Open Spotify on a phone, computer or speaker once; afterwards the display can wake it |
 | "Spotify: Check settings on developer.spotify.com/dashboard…" (403) | The account isn't allowed in your development-mode app: add its email under **User Management** in the dashboard |
+| Photos don't show up / "no storage available" | Insert the SD card before powering on (hot-plug isn't detected); FAT32-formatted cards work best |
+| Quiet hours never start | Check the time zone and *Device time* on the Screen & photos page; the clock needs internet access (NTP) |
 | "Spotify Premium is required" | Player control needs Premium (and so does the owner of a dev-mode app) |
 | `INVALID_CLIENT: Invalid redirect URI` | The dashboard's Redirect URI must match the device's exactly (default `http://127.0.0.1:8888/callback`) |
 | Linking failed / `invalid_grant` | Codes expire within minutes and work once. Tap *Log in* again and paste the new address |
+
+> **Upgrading from an earlier build:** the partition table changed (a photo area was added). Flash over USB as usual;
+> your Wi-Fi, Spotify link and settings are kept.
 
 Serial logs are at 115200 baud (`pio device monitor`). For more detail, build with `-DCORE_DEBUG_LEVEL=3` in `platformio.ini`; the log then shows free heap after linking and any album-art failures.
 
@@ -137,6 +164,7 @@ Serial logs are at 115200 baud (`pio device monitor`). For more detail, build wi
 
 ```
 core 1  Arduino loop ── LVGL 9 ── LovyanGFX (ILI9341/ST7789 + XPT2046)
+          │           └─ screensaver: photos (SD / LittleFS) drawn straight to the panel
           ▲ versioned shared model (mutex)        │ command queue
           │                                       ▼
 core 0  net task ── Wi-Fi / mDNS / web portal ── Spotify Web API (TLS keep-alive)
@@ -150,6 +178,10 @@ core 0  net task ── Wi-Fi / mDNS / web portal ── Spotify Web API (TLS ke
 - `src/net.cpp`: polling every 2 s (8 s when dimmed, and early at the end of a track), optimistic UI updates,
   device fallback when nothing is active, and rate-limit back-off.
 - `src/ui/*`: the LVGL screens (Now Playing, Library, Devices, Setup).
+- `src/screensaver.cpp`: slideshow, music indicator and quiet hours. A 320×240 frame buffer won't fit in RAM, so while
+  it runs LVGL is paused and JPEGs are streamed from storage straight to the panel.
+- `src/photos.cpp`, `src/portal_display.cpp`: photo storage and the *Screen & photos* page. The SD slot needs the SPI3
+  peripheral, so touch (XPT2046) is read with bit-banged SPI instead.
 - `src/fonts/*`: generated by `tools/gen_fonts.sh` (Inter + Noto Sans Hebrew + Material Icons Round).
 
 ## Credits & licences
