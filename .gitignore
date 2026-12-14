@@ -2,3 +2,4 @@
 .vscode/
 tools/.fonts/
 *.bin
+dist/
