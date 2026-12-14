@@ -160,6 +160,7 @@ void ui_go(Screen s) {
   lv_screen_load_anim_t anim = LV_SCR_LOAD_ANIM_FADE_IN;
   if (current == Screen::Now && (s == Screen::Library || s == Screen::Devices)) anim = LV_SCR_LOAD_ANIM_MOVE_LEFT;
   if ((current == Screen::Library || current == Screen::Devices) && s == Screen::Now) anim = LV_SCR_LOAD_ANIM_MOVE_RIGHT;
+  if (current == Screen::Library) lib_on_hide();
   current = s;
   if (s == Screen::Library) lib_on_show();
   if (s == Screen::Devices) dev_on_show();
@@ -178,6 +179,7 @@ void ui_repaint() {
 void ui_resume_now_playing() {
   // Never override the setup / re-link screen.
   if (current != Screen::Setup && current != Screen::Now) {
+    if (current == Screen::Library) lib_on_hide();
     current = Screen::Now;
     lv_screen_load(screens[(int)Screen::Now]);
   }

@@ -250,8 +250,12 @@ void close_connections() {
 static Result call_impl(const char* method, const String& path, const String& json_body, JsonDocument* doc,
                         const JsonDocument* filter);
 
+static void (*yield_hook)() = nullptr;
+void set_yield_hook(void (*hook)()) { yield_hook = hook; }
+
 Result call(const char* method, const String& path, const String& json_body, JsonDocument* doc,
             const JsonDocument* filter) {
+  if (yield_hook) yield_hook();
   Result r = call_impl(method, path, json_body, doc, filter);
   if (!r.ok()) last_err = r.error;
   return r;
@@ -433,6 +437,7 @@ bool check_liked(const char* uri, bool& liked) {
 }
 
 bool download_image(const char* url, uint8_t** data, size_t* len) {
+  if (yield_hook) yield_hook();
   *data = nullptr;
   *len = 0;
   String u(url);

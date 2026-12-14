@@ -30,6 +30,7 @@ void now_tick();
 
 lv_obj_t* lib_create();
 void lib_on_show();
+void lib_on_hide();
 void lib_update(int tab);
 
 lv_obj_t* dev_create();

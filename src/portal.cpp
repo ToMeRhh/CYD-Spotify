@@ -73,7 +73,7 @@ String page_head() {
 // Footer with the memory numbers: handy when reporting a problem.
 String page_foot() {
   return "<p class=muted style='text-align:center;margin-top:18px;font-size:11px'>" + mem_summary() +
-         "</p></main></body></html>";
+         " &middot; stack " + String(net_stack_min_free() / 1024.0f, 1) + " KB</p></main></body></html>";
 }
 
 String page(const String& body) {

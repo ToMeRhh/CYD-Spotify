@@ -151,26 +151,35 @@ void BodyStream::drain() {
 // HttpsClient
 // ---------------------------------------------------------------------------
 
-// Only one TLS session at a time: each one needs ~40-50 KB (mbedTLS keeps two
-// 16 KB record buffers per session), and this chip can't spare that twice.
-static HttpsClient* s_active = nullptr;
+// Open sessions. Each costs ~35-45 KB (Arduino-ESP32's mbedTLS keeps two 16 KB
+// record buffers per session), so before a new handshake the other hosts'
+// sessions are closed unless there's clearly room for both.
+static constexpr int MAX_OPEN = 4;
+static constexpr uint32_t HANDSHAKE_RESERVE = 40 * 1024;
+static HttpsClient* s_open[MAX_OPEN] = {};
+
+static void forget(HttpsClient* c) {
+  for (auto& o : s_open)
+    if (o == c) o = nullptr;
+}
 
 HttpsClient::HttpsClient(const char* host) : host_(host) {}
 
-HttpsClient::~HttpsClient() {
-  if (s_active == this) s_active = nullptr;
-}
+HttpsClient::~HttpsClient() { forget(this); }
 
 void HttpsClient::stop() {
   client_.stop();
   body_.begin(nullptr, 0, false, TIMEOUT_MS);  // nothing left to read on a closed session
-  if (s_active == this) s_active = nullptr;
+  forget(this);
 }
 
 bool HttpsClient::ensure_connected() {
   if (client_.connected()) return true;
   client_.stop();
-  if (s_active && s_active != this) s_active->stop();  // close the other host's session first
+  if (mem_largest() < HANDSHAKE_RESERVE || mem_free() < HANDSHAKE_RESERVE + 20 * 1024) {
+    for (auto* o : s_open)
+      if (o && o != this) o->stop();  // close the other hosts' sessions first
+  }
   if (WiFi.status() != WL_CONNECTED) {
     last_error_ = "Wi-Fi not connected";
     return false;
@@ -193,7 +202,12 @@ bool HttpsClient::ensure_connected() {
     log_e("%s", last_error_.c_str());
     return false;
   }
-  s_active = this;
+  forget(this);
+  for (auto& o : s_open)
+    if (!o) {
+      o = this;
+      break;
+    }
   return true;
 }
 

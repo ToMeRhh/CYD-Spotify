@@ -56,4 +56,8 @@ uint32_t rate_limited_until();
 // Closes kept-alive TLS sessions (frees ~35 KB each), e.g. before decoding album art.
 void close_connections();
 
+// Called before each request (and image download). The network task uses it to
+// handle button presses in the middle of multi-request background work.
+void set_yield_hook(void (*hook)());
+
 }  // namespace spotify

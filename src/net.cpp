@@ -215,6 +215,7 @@ void fetch_art(const char* url) {
   g_model.art_color_pending = color;
   g_model.art_clear_pending = false;
   g_model.v_art++;
+  mem_mark("art");
 }
 
 void handle_unauthorized() {
@@ -559,6 +560,7 @@ void cmd_load_library(LibTab tab, bool force) {
     g_model.v_lib[t]++;
   }
   free(tmp);
+  mem_mark("library");
 }
 
 void cmd_load_devices() {
@@ -592,6 +594,35 @@ void cmd_transfer(const char* id) {
   cmd_load_devices();
 }
 
+// Player commands are what the user is waiting on; the rest are background work.
+bool is_player_cmd(Cmd c) {
+  return c != Cmd::LoadLibrary && c != Cmd::LoadDevices && c != Cmd::Refresh;
+}
+
+void handle(const Command& c);
+bool in_player_cmd = false;
+
+void run_command(const Command& c) {
+  bool was = in_player_cmd;
+  in_player_cmd = is_player_cmd(c.cmd);
+  handle(c);
+  in_player_cmd = was;
+}
+
+// Runs before every Spotify request made by background work (polling, loading a
+// list, fetching art): a button press is handled right away instead of waiting
+// for a job of several requests to finish. Background commands stay queued.
+void service_commands() {
+  if (in_player_cmd || !s_queue) return;
+  Command c, later[8];
+  int n_later = 0;
+  while (xQueueReceive(s_queue, &c, 0) == pdTRUE) {
+    if (is_player_cmd(c.cmd)) run_command(c);
+    else if (n_later < 8) later[n_later++] = c;
+  }
+  for (int i = 0; i < n_later; ++i) xQueueSend(s_queue, &later[i], 0);
+}
+
 void handle(const Command& c) {
   if (g_model.phase != AppPhase::Ready) return;
   switch (c.cmd) {
@@ -617,6 +648,7 @@ void handle(const Command& c) {
 }
 
 void net_task(void*) {
+  spotify::set_yield_hook(service_commands);
   if (g_settings.wifi_ssid.isEmpty()) {
     start_setup_ap(nullptr);
   } else if (!connect_sta()) {
@@ -653,7 +685,7 @@ void net_task(void*) {
     }
 
     Command c;
-    if (xQueueReceive(s_queue, &c, pdMS_TO_TICKS(15)) == pdTRUE) handle(c);
+    if (xQueueReceive(s_queue, &c, pdMS_TO_TICKS(15)) == pdTRUE) run_command(c);
 
     if (g_model.phase == AppPhase::Ready) {
       bool connected = WiFi.status() == WL_CONNECTED;
@@ -688,7 +720,11 @@ void net_on_linked() { linked_flag = true; }
 
 void net_restart_soon() { restart_at = millis() + 1500; }
 
+TaskHandle_t s_task = nullptr;
+
 void net_start() {
   s_queue = xQueueCreate(16, sizeof(Command));
-  xTaskCreatePinnedToCore(net_task, "net", 16384, nullptr, 2, nullptr, 0);
+  xTaskCreatePinnedToCore(net_task, "net", 16384, nullptr, 2, &s_task, 0);
 }
+
+uint32_t net_stack_min_free() { return s_task ? uxTaskGetStackHighWaterMark(s_task) : 0; }

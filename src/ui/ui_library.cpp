@@ -8,6 +8,8 @@ lv_obj_t* scr;
 lv_obj_t* tabs[LIB_TAB_COUNT];
 lv_obj_t* list;
 int active_tab = 0;
+bool visible = false;  // rows exist only while the Library screen is up (RAM)
+lv_timer_t* clear_timer = nullptr;
 
 const char* TAB_NAMES[LIB_TAB_COUNT] = {"For you", "Playlists", "Albums"};
 
@@ -118,12 +120,32 @@ lv_obj_t* lib_create() {
 }
 
 void lib_on_show() {
+  visible = true;
+  if (clear_timer) {
+    lv_timer_delete(clear_timer);
+    clear_timer = nullptr;
+  }
   net_send(Cmd::LoadLibrary, active_tab);
   lib_update(active_tab);
 }
 
+void lib_on_hide() {
+  if (!visible) return;
+  visible = false;
+  // Free the rows (several KB each screenful) once the slide-out animation is over.
+  if (!clear_timer) {
+    clear_timer = lv_timer_create(
+        [](lv_timer_t*) {
+          clear_timer = nullptr;
+          if (!visible) lv_obj_clean(list);
+        },
+        400, nullptr);
+    lv_timer_set_repeat_count(clear_timer, 1);
+  }
+}
+
 void lib_update(int tab) {
-  if (tab != active_tab) return;
+  if (!visible || tab != active_tab) return;
   bool loading, error;
   {
     ModelGuard g;
