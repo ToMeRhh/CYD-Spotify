@@ -4,6 +4,9 @@
 #include <SD.h>
 #include <SPI.h>
 
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
 #include <algorithm>
 
 #include "config.h"
@@ -13,9 +16,18 @@ fs::FS* g_fs = nullptr;
 bool g_sd = false;
 volatile uint32_t g_version = 1;
 SPIClass sd_spi(VSPI);
+SemaphoreHandle_t g_lock = nullptr;  // created in photos_begin, before the net task starts
 }  // namespace
 
+PhotoLock::PhotoLock() {
+  if (g_lock) xSemaphoreTake(g_lock, portMAX_DELAY);
+}
+PhotoLock::~PhotoLock() {
+  if (g_lock) xSemaphoreGive(g_lock);
+}
+
 bool photos_begin() {
+  if (!g_lock) g_lock = xSemaphoreCreateMutex();
   sd_spi.begin(PIN_SD_SCLK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
   if (SD.begin(PIN_SD_CS, sd_spi, 20000000, "/sd", 4) && SD.cardType() != CARD_NONE) {
     g_fs = &SD;
@@ -94,7 +106,11 @@ std::vector<String> photos_list() {
 
 bool photos_remove(const String& name) {
   if (!g_fs || !photos_valid_name(name)) return false;
-  bool ok = g_fs->remove(photos_path(name));
+  bool ok;
+  {
+    PhotoLock lock;  // waits for a photo being drawn right now
+    ok = g_fs->remove(photos_path(name));
+  }
   if (ok) photos_changed();
   return ok;
 }

@@ -20,6 +20,15 @@ String photos_path(const String& name);
 String photos_new_name();
 bool photos_remove(const String& name);
 
+// Held while a photo file is open for drawing, and while one is deleted, so a
+// delete never races the decoder (LittleFS refuses to delete an open file).
+struct PhotoLock {
+  PhotoLock();
+  ~PhotoLock();
+  PhotoLock(const PhotoLock&) = delete;
+  PhotoLock& operator=(const PhotoLock&) = delete;
+};
+
 // Checks a stored photo is a baseline 320x240 JPEG. Returns nullptr if fine, else why not.
 const char* photos_check_jpeg(const String& name);
 

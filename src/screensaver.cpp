@@ -24,7 +24,6 @@ enum class Mode : uint8_t { Off, Photos, Dark };
 enum class Indicator : uint8_t { None, Art, Equalizer };
 
 constexpr uint8_t BRIGHTNESS_SAVER = 210;
-constexpr uint8_t BRIGHTNESS_NIGHT = 70;  // screen woken by a tap during quiet hours
 constexpr int MAX_DECODE_TRIES = 3;     // per photo change (e.g. SD card pulled)
 constexpr int THUMB = 64;           // album art thumbnail edge
 constexpr int CARD_PAD = 6;
@@ -53,7 +52,6 @@ uint32_t next_eq_frame = 0;
 uint8_t eq_level[4] = {6, 14, 10, 18};
 uint16_t* thumb = nullptr;  // THUMB*THUMB, allocated only while the screensaver runs
 bool panel_asleep = false;
-bool night_brightness = false;  // woken by a tap during quiet hours
 
 uint32_t next_quiet_check = 0;
 bool quiet_cached = false;
@@ -85,6 +83,7 @@ void fade_to(uint8_t target) {
 bool draw_photo(const String& name) {
   fs::FS* fs = photos_fs();
   if (!fs) return false;
+  PhotoLock lock;  // a delete from the web page waits until we're done
   fs::File f = fs->open(photos_path(name), "r");
   if (!f) return false;
   FileWrapper w(f);
@@ -185,14 +184,22 @@ Indicator wanted_indicator(const uint16_t** art) {
   return *art ? Indicator::Art : Indicator::Equalizer;
 }
 
+// Re-reads the photo list after an upload or delete. Returns true if what's on
+// screen should change now: the shown photo was deleted, or the first photo
+// arrived while the clock was showing.
+bool refresh_order() {
+  if (list_version == photos_version()) return false;
+  list_version = photos_version();
+  order = photos_list();
+  for (size_t i = order.size(); i > 1; --i) std::swap(order[i - 1], order[esp_random() % i]);
+  next_index = 0;
+  if (current_photo.isEmpty()) return !order.empty();
+  return std::find(order.begin(), order.end(), current_photo) == order.end();
+}
+
 // Draws the background (photo or clock) plus the indicator, with a backlight fade.
 void render(bool advance) {
-  if (list_version != photos_version()) {
-    list_version = photos_version();
-    order = photos_list();
-    for (size_t i = order.size(); i > 1; --i) std::swap(order[i - 1], order[esp_random() % i]);
-    next_index = 0;
-  }
+  refresh_order();
   fade_to(0);
   bool drawn = false;
   if (advance) {
@@ -276,7 +283,7 @@ void enter_dark() {
 
 // `to_now_playing` is false when the app left the Ready state (e.g. the Spotify
 // link was revoked): then the UI is already on its way to the setup screen.
-void exit_saver(bool to_now_playing, bool quiet) {
+void exit_saver(bool to_now_playing) {
   panel_wake();
   mode = Mode::Off;
   s_active = false;
@@ -289,8 +296,7 @@ void exit_saver(bool to_now_playing, bool quiet) {
   lv_refr_now(nullptr);  // paint the UI while the backlight still shows the photo dimly
   display_note_activity();
   display_set_dimmed(false, false);
-  display_set_brightness(quiet ? BRIGHTNESS_NIGHT : BRIGHTNESS_ON);
-  night_brightness = quiet;
+  display_set_brightness(BRIGHTNESS_ON);
 }
 
 bool in_quiet_hours() {
@@ -310,24 +316,21 @@ void saver_loop() {
   bool ready = g_model.phase == AppPhase::Ready;
   bool quiet = in_quiet_hours();
   if (mode != Mode::Off && display_touched()) {
-    exit_saver(ready, quiet);
+    // A tap wakes the screen fully, at night too.
+    exit_saver(ready);
     return;
   }
 
   uint32_t idle = display_idle_ms();
+  // The same idle time leads to the slideshow by day and to a dark screen
+  // during quiet hours.
   uint32_t saver_delay = g_settings.saver_delay_s * 1000UL;
-  // At night, go dark sooner after a tap: at most a minute.
-  uint32_t quiet_delay = min<uint32_t>(saver_delay, 60000UL);
 
   switch (mode) {
     case Mode::Off:
-      if (night_brightness && !quiet) {
-        night_brightness = false;
-        display_set_brightness(BRIGHTNESS_ON);
-      }
       // Quiet hours apply in every state (also while waiting for Wi-Fi or a re-link);
       // the slideshow and dimming only once the app is running normally.
-      if (quiet && idle >= quiet_delay) {
+      if (quiet && idle >= saver_delay) {
         enter_dark();
       } else if (ready && !quiet && g_settings.saver_enabled && idle >= saver_delay) {
         enter_photos();
@@ -338,12 +341,13 @@ void saver_loop() {
 
     case Mode::Photos:
       if (!ready) {
-        exit_saver(false, quiet);
+        exit_saver(false);
       } else if (quiet) {
         enter_dark();
       } else if (!g_settings.saver_enabled) {
-        exit_saver(true, quiet);
-      } else if ((int32_t)(millis() - next_change) >= 0) {
+        exit_saver(true);
+      } else if (refresh_order() || (int32_t)(millis() - next_change) >= 0) {
+        // Also right away when the photo on screen was deleted from the web page.
         render(true);
       } else {
         update_indicator();
@@ -354,7 +358,7 @@ void saver_loop() {
       if (!quiet) {
         // Quiet hours are over: back to the slideshow (or the normal screen).
         if (ready && g_settings.saver_enabled) enter_photos();
-        else exit_saver(ready, false);
+        else exit_saver(ready);
       }
       break;
   }
