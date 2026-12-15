@@ -82,7 +82,7 @@ void on_play(lv_event_t*) {
   // Optimistic feedback; the network task confirms or corrects it.
   pb.playing = !pb.playing;
   set_icon(btn_play, pb.playing ? ICON_PAUSE : ICON_PLAY, lv_color_hex(0x0E0E10));
-  net_send(Cmd::PlayPause);
+  net_send(Cmd::PlayPause, pb.playing ? 1 : 0);  // the state the user now sees
 }
 void on_prev(lv_event_t*) { net_send(Cmd::Previous); }
 void on_next(lv_event_t*) { net_send(Cmd::Next); }
@@ -284,10 +284,11 @@ void now_update_playback(const PlaybackState& n) {
   now_tick();
 }
 
+// `pixels` is the shared art buffer (art.h); it is never freed.
 void now_update_art(uint16_t* pixels, uint32_t color, bool clear) {
-  uint16_t* old = art_pixels;
   if (clear || !pixels) {
     lv_obj_set_hidden(art_img, true);
+    lv_image_set_src(art_img, nullptr);  // the net task is about to rewrite the pixels
     art_pixels = nullptr;
     set_tint(TINT_IDLE);
   } else {
@@ -299,7 +300,6 @@ void now_update_art(uint16_t* pixels, uint32_t color, bool clear) {
     lv_obj_fade_in(art_img, 300, 0);
     set_tint(lv_color_hex(color));
   }
-  free(old);
 }
 
 void now_tick() {

@@ -147,7 +147,6 @@ void start_session() {
 
 void publish_art_clear() {
   ModelGuard g;
-  free(g_model.art_pending);
   g_model.art_pending = nullptr;
   g_model.art_clear_pending = true;
   g_model.v_art++;
@@ -176,42 +175,30 @@ void fetch_art(const char* url) {
     publish_art_clear();
     return;
   }
-  // Only one TLS session exists at a time (see https_client.cpp), so the image
-  // download closes the API session, and the decode runs with no TLS open.
-  uint8_t* jpg = nullptr;
-  size_t len = 0;
-  if (!spotify::download_image(url, &jpg, &len)) {
-    log_w("art download failed (free %u, largest %u)", (unsigned)mem_free(), (unsigned)mem_largest());
-    art_failed(url);
+  // There is one art buffer (see art.h) and the UI may be showing it: ask the
+  // UI to let go of it, and only write into it once it has.
+  publish_art_clear();
+  bool held = true;
+  for (int i = 0; i < 50 && held; ++i) {
+    {
+      ModelGuard g;
+      held = g_model.art_on_screen;
+    }
+    if (held) delay(10);
+  }
+  if (held) {
+    art_retry_at = millis() + 1000;  // UI busy; not the image's fault
     return;
   }
-  // Two 45 KB art buffers at once don't fit next to everything else: let the UI
-  // drop the old picture before decoding the new one.
-  bool on_screen;
-  {
-    ModelGuard g;
-    on_screen = g_model.art_on_screen;
-  }
-  if (on_screen) {
-    publish_art_clear();
-    for (int i = 0; i < 40 && on_screen; ++i) {
-      delay(10);
-      ModelGuard g;
-      on_screen = g_model.art_on_screen;
-    }
-  }
   uint32_t color = 0;
-  uint16_t* px = art_decode(jpg, len, &color);
-  free(jpg);
-  if (!px) {
-    log_w("art decode failed (%u bytes)", (unsigned)len);
+  if (!spotify::fetch_art(url, &color)) {
+    Serial.printf("[art] failed, free %u/%u KB\n", (unsigned)(mem_free() / 1024), (unsigned)(mem_largest() / 1024));
     art_failed(url);
     return;
   }
   last_art_url = url;
   ModelGuard g;
-  free(g_model.art_pending);  // UI hasn't picked up the previous one; drop it
-  g_model.art_pending = px;
+  g_model.art_pending = art_buffer();
   g_model.art_color_pending = color;
   g_model.art_clear_pending = false;
   g_model.v_art++;
@@ -364,9 +351,8 @@ void set_shuffle(bool on) {
   }
 }
 
-void cmd_play_pause() {
+void cmd_play_pause(bool want_play) {
   spotify::Result r;
-  bool want_play = !cur.playing;
   if (!want_play) {
     r = spotify::call("PUT", "/me/player/pause");
   } else if (cur.has_device) {
@@ -611,25 +597,43 @@ void run_command(const Command& c) {
   in_player_cmd = was;
 }
 
-// Handles queued button presses before background work (a poll, a list load)
-// starts, so they don't wait behind it. Background commands stay queued.
-// Called only from the top of the loop: running commands inside another
-// request nested TLS handshakes and overflowed the stack.
-void service_commands() {
+// Only the last of these matters, so repeated taps that queued up while a
+// request was slow collapse into one request.
+bool last_wins(Cmd c) { return c == Cmd::PlayPause || c == Cmd::Volume || c == Cmd::Seek; }
+
+// Runs everything queued: button presses first (what the user is waiting on),
+// then background work, checking for new presses between background jobs.
+// With players_only, background work is put back in the queue for later.
+// Never called from inside a request: nesting requests overflowed the stack.
+void process_queue(bool players_only) {
   if (in_player_cmd || !s_queue) return;
-  Command c, later[8];
-  int n_later = 0;
-  while (xQueueReceive(s_queue, &c, 0) == pdTRUE) {
-    if (is_player_cmd(c.cmd)) run_command(c);
-    else if (n_later < 8) later[n_later++] = c;
+  // Static to spare the net task's stack; the nested call uses the other row.
+  static Command bufs[2][16];
+  Command* q = bufs[players_only ? 1 : 0];
+  int n = 0;
+  while (n < 16 && xQueueReceive(s_queue, &q[n], 0) == pdTRUE) ++n;
+  for (int i = 0; i < n; ++i) {
+    if (!is_player_cmd(q[i].cmd)) continue;
+    bool superseded = false;
+    for (int j = i + 1; j < n && !superseded; ++j) superseded = last_wins(q[i].cmd) && q[j].cmd == q[i].cmd;
+    if (superseded) Serial.printf("[cmd] %d skipped, a newer one is queued\n", (int)q[i].cmd);
+    else run_command(q[i]);
   }
-  for (int i = 0; i < n_later; ++i) xQueueSend(s_queue, &later[i], 0);
+  for (int i = 0; i < n; ++i) {
+    if (is_player_cmd(q[i].cmd)) continue;
+    if (players_only) {
+      xQueueSend(s_queue, &q[i], 0);
+    } else {
+      run_command(q[i]);
+      process_queue(true);
+    }
+  }
 }
 
 void handle(const Command& c) {
   if (g_model.phase != AppPhase::Ready) return;
   switch (c.cmd) {
-    case Cmd::PlayPause: cmd_play_pause(); break;
+    case Cmd::PlayPause: cmd_play_pause(c.arg != 0); break;
     case Cmd::Next: cmd_skip(true); break;
     case Cmd::Previous: cmd_skip(false); break;
     case Cmd::Seek: cmd_seek(c.arg); break;
@@ -687,7 +691,7 @@ void net_task(void*) {
     }
 
     Command c;
-    if (xQueueReceive(s_queue, &c, pdMS_TO_TICKS(15)) == pdTRUE) run_command(c);
+    if (xQueuePeek(s_queue, &c, pdMS_TO_TICKS(15)) == pdTRUE) process_queue(false);
 
     if (g_model.phase == AppPhase::Ready) {
       bool connected = WiFi.status() == WL_CONNECTED;
@@ -698,11 +702,11 @@ void net_task(void*) {
         else poll_soon(0);
       }
       if (connected && next_poll && (int32_t)(millis() - next_poll) >= 0) {
-        service_commands();
+        process_queue(true);
         next_poll = 0;
         uint32_t t0 = millis();
         poll();
-        Serial.printf("[poll] %u ms\n", (unsigned)(millis() - t0));
+        Serial.printf("[poll] %u ms, Wi-Fi %d dBm\n", (unsigned)(millis() - t0), (int)WiFi.RSSI());
         if (!next_poll) next_poll = millis() + POLL_ACTIVE_MS;
       }
     }
@@ -719,7 +723,7 @@ void net_send(Cmd cmd, int32_t arg, const char* str, int32_t arg2) {
   c.arg2 = arg2;
   if (str) SCOPY(c.str, str);
   c.sent_ms = millis();
-  if (xQueueSend(s_queue, &c, 0) != pdTRUE) log_w("command queue full");
+  if (xQueueSend(s_queue, &c, 0) != pdTRUE) Serial.printf("[cmd] %d dropped, queue full\n", (int)cmd);
 }
 
 void net_on_linked() { linked_flag = true; }

@@ -40,8 +40,8 @@ int fetch_playback(PlaybackState& out);
 int fetch_devices(DeviceInfo* out, uint8_t max, uint8_t& count);
 bool check_liked(const char* track_uri, bool& liked);
 
-// Image download into a malloc()ed buffer that the caller frees.
-bool download_image(const char* url, uint8_t** data, size_t* len);
+// Downloads and decodes album art into art_buffer() (see art.h).
+bool fetch_art(const char* url, uint32_t* color);
 
 // Library builders.
 bool load_playlists(LibList& out);

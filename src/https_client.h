@@ -2,7 +2,8 @@
 #include <Arduino.h>
 #include <NetworkClientSecure.h>
 
-// Minimal HTTP/1.1 client over TLS with keep-alive and chunked decoding.
+// Minimal HTTP/1.1 client with keep-alive and chunked decoding, over TLS or,
+// for public images, plain TCP (no TLS session: saves ~40 KB and a handshake).
 // Responses are exposed as a Stream so ArduinoJson can parse them without
 // buffering whole documents in RAM.
 class HttpsClient;
@@ -22,13 +23,13 @@ class BodyStream : public Stream {
 
  private:
   friend class HttpsClient;
-  void begin(NetworkClientSecure* c, int32_t content_length, bool chunked, uint32_t timeout_ms);
+  void begin(NetworkClient* c, int32_t content_length, bool chunked, uint32_t timeout_ms);
   bool fill();
   bool next_chunk();
   bool fail() { done_ = error_ = true; return false; }
   int raw_read_byte();
 
-  NetworkClientSecure* c_ = nullptr;
+  NetworkClient* c_ = nullptr;
   bool chunked_ = false;
   bool done_ = true;
   bool error_ = false;
@@ -40,7 +41,7 @@ class BodyStream : public Stream {
 
 class HttpsClient {
  public:
-  explicit HttpsClient(const char* host);
+  explicit HttpsClient(const char* host, bool tls = true);
   ~HttpsClient();
 
   // Sends a request and reads the status line and headers.
@@ -65,13 +66,15 @@ class HttpsClient {
   bool read_line(String& out, uint32_t deadline);
 
   const char* host_;
-  NetworkClientSecure client_;
+  bool tls_;
+  NetworkClient* sock_;  // NetworkClientSecure when tls_
   BodyStream body_;
   int32_t content_length_ = -1;
   uint32_t retry_after_ = 0;
   bool keep_alive_ = true;
   String last_error_;
   uint32_t tls_ms_ = 0;  // time spent setting up a TLS session in the last request
+  uint32_t last_used_ = 0;
 };
 
 // Percent-encodes a string for use in URLs and form bodies.

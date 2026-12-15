@@ -6,6 +6,7 @@
 #include <mbedtls/base64.h>
 #include <mbedtls/sha256.h>
 
+#include "art.h"
 #include "config.h"
 #include "https_client.h"
 #include "settings.h"
@@ -15,7 +16,7 @@ namespace {
 
 HttpsClient api("api.spotify.com");
 HttpsClient accounts("accounts.spotify.com");
-HttpsClient images("i.scdn.co");
+HttpsClient images("i.scdn.co", false);  // plain HTTP, see fetch_art
 
 String access_token;
 uint32_t token_expires_at = 0;  // millis()
@@ -432,9 +433,7 @@ bool check_liked(const char* uri, bool& liked) {
   return true;
 }
 
-bool download_image(const char* url, uint8_t** data, size_t* len) {
-  *data = nullptr;
-  *len = 0;
+bool fetch_art(const char* url, uint32_t* color) {
   String u(url);
   if (!u.startsWith("https://")) return false;
   int slash = u.indexOf('/', 8);
@@ -442,53 +441,33 @@ bool download_image(const char* url, uint8_t** data, size_t* len) {
   String host = u.substring(8, slash);
   String path = u.substring(slash);
 
-  HttpsClient* client = &images;
-  HttpsClient* temp = nullptr;
-  char* temp_host = nullptr;
-  if (host != "i.scdn.co") {
-    temp_host = strdup(host.c_str());  // must outlive the client
-    temp = new HttpsClient(temp_host);
-    client = temp;
-  }
-  int st = client->request("GET", path);
-  bool ok = false;
-  if (st == 200) {
-    size_t cap = client->content_length() > 0 ? client->content_length() : 48 * 1024;
-    const size_t limit = 160 * 1024;
-    if (cap <= limit) {
-      uint8_t* buf = (uint8_t*)malloc(cap);
-      size_t got = 0;
-      while (buf) {
-        if (got == cap) {
-          if (client->content_length() > 0 || cap >= limit) break;
-          size_t ncap = min(cap * 2, limit);
-          uint8_t* nb = (uint8_t*)realloc(buf, ncap);
-          if (!nb) break;
-          buf = nb;
-          cap = ncap;
-        }
-        size_t n = client->body().readBytes((char*)buf + got, cap - got);
-        if (!n) break;
-        got += n;
-      }
-      bool complete = client->body().finished() && !client->body().failed() &&
-                      (client->content_length() < 0 || got == (size_t)client->content_length());
-      if (buf && got > 0 && complete) {
-        *data = buf;
-        *len = got;
-        ok = true;
-      } else {
-        free(buf);
-      }
+  // Spotify's image CDN serves the same files over plain HTTP. Album art isn't
+  // private, and skipping TLS saves a ~5 s handshake and ~40 KB per cover.
+  // Other hosts (and a network that blocks port 80) still get HTTPS.
+  for (int tls = host == "i.scdn.co" ? 0 : 1; tls < 2; ++tls) {
+    HttpsClient* client = &images;
+    HttpsClient* temp = nullptr;
+    char* temp_host = nullptr;
+    if (tls) {
+      temp_host = strdup(host.c_str());  // must outlive the client
+      temp = new HttpsClient(temp_host, true);
+      client = temp;
     }
+    int st = client->request("GET", path);
+    bool ok = st == 200 && art_decode_stream(client->body(), color);
+    if (ok && (client->body().failed() || (client->content_length() > 0 && !client->body().finished()))) {
+      client->body().drain();  // decoder stopped early: fine if the rest arrives
+      ok = !client->body().failed();
+    }
+    client->stop();  // covers change every few minutes; don't hold a socket open
+    if (temp) {
+      delete temp;
+      free(temp_host);
+    }
+    if (ok) return true;
+    if (st > 0) return false;  // the server answered: HTTPS won't do better
   }
-  client->stop();  // drops any unread rest; art changes every few minutes, so no keep-alive
-  if (temp) {
-    temp->stop();
-    delete temp;
-    free(temp_host);
-  }
-  return ok;
+  return false;
 }
 
 // ---------------------------------------------------------------------------

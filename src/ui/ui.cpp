@@ -223,6 +223,9 @@ void ui_update() {
       seen_art = g_model.v_art;
       art_px = g_model.art_pending;
       g_model.art_pending = nullptr;
+      // Claimed in the same step as taken, so the net task never writes into
+      // the art buffer while we're about to show it.
+      if (art_px) g_model.art_on_screen = true;
       art_color = g_model.art_color_pending;
       art_clear = g_model.art_clear_pending;
       art_changed = true;

@@ -86,10 +86,10 @@ struct AppModel {
   uint32_t v_playback;
 
   // album art: produced by the net task, taken over by the UI
-  uint16_t* art_pending;      // RGB565 ART_SIZE x ART_SIZE, ownership passes to the UI
+  uint16_t* art_pending;      // art_buffer() once it holds a new cover (see art.h)
   uint32_t art_color_pending; // dominant colour 0xRRGGBB
   bool art_clear_pending;     // no art for the current item
-  bool art_on_screen;         // the UI holds an art buffer (set by the UI)
+  bool art_on_screen;         // the UI holds the art buffer (set by the UI)
   uint32_t v_art;
 
   // library

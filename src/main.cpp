@@ -5,6 +5,7 @@
 #include <Arduino.h>
 #include <lvgl.h>
 
+#include "art.h"
 #include "config.h"
 #include "display.h"
 #include "mem_report.h"
@@ -39,6 +40,7 @@ void setup() {
   check_boot_button();
   model_init();
   mem_mark("boot");
+  art_buffer();  // reserve the 45 KB album-art buffer while RAM is still in one piece
   photos_begin();  // SD card on SPI3 (touch is bit-banged, so they don't collide)
   display_init();
   mem_mark("display");
@@ -49,9 +51,12 @@ void setup() {
 
 void loop() {
   uint32_t wait = 10;
+  uint32_t t0 = millis();
   // While the screensaver owns the panel, LVGL must not render over it.
   if (!saver_active()) wait = lv_timer_handler();
   ui_update();
   saver_loop();
+  uint32_t ms = millis() - t0;
+  if (ms > 300) Serial.printf("[ui] screen busy for %u ms\n", (unsigned)ms);  // taps wait meanwhile
   delay(min<uint32_t>(wait, 10));
 }

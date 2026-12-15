@@ -9,12 +9,14 @@ extern const uint8_t x509_crt_bundle_start[] asm("_binary_x509_crt_bundle_start"
 extern const uint8_t x509_crt_bundle_end[] asm("_binary_x509_crt_bundle_end");
 
 static constexpr uint32_t TIMEOUT_MS = 10000;
+static constexpr uint32_t REUSED_GET_TIMEOUT_MS = 5000;
+static constexpr uint32_t IDLE_REUSE_MS = 45000;
 
 // ---------------------------------------------------------------------------
 // BodyStream
 // ---------------------------------------------------------------------------
 
-void BodyStream::begin(NetworkClientSecure* c, int32_t content_length, bool chunked, uint32_t timeout_ms) {
+void BodyStream::begin(NetworkClient* c, int32_t content_length, bool chunked, uint32_t timeout_ms) {
   c_ = c;
   chunked_ = chunked;
   timeout_ms_ = timeout_ms;
@@ -163,20 +165,24 @@ static void forget(HttpsClient* c) {
     if (o == c) o = nullptr;
 }
 
-HttpsClient::HttpsClient(const char* host) : host_(host) {}
+HttpsClient::HttpsClient(const char* host, bool tls)
+    : host_(host), tls_(tls), sock_(tls ? (NetworkClient*)new NetworkClientSecure() : new NetworkClient()) {}
 
-HttpsClient::~HttpsClient() { forget(this); }
+HttpsClient::~HttpsClient() {
+  forget(this);
+  delete sock_;
+}
 
 void HttpsClient::stop() {
-  client_.stop();
+  sock_->stop();
   body_.begin(nullptr, 0, false, TIMEOUT_MS);  // nothing left to read on a closed session
   forget(this);
 }
 
 bool HttpsClient::ensure_connected() {
-  if (client_.connected()) return true;
-  client_.stop();
-  if (mem_largest() < HANDSHAKE_RESERVE || mem_free() < HANDSHAKE_RESERVE + 20 * 1024) {
+  if (sock_->connected()) return true;
+  sock_->stop();
+  if (tls_ && mem_largest() < HANDSHAKE_RESERVE || mem_free() < HANDSHAKE_RESERVE + 20 * 1024) {
     for (auto* o : s_open)
       if (o && o != this) o->stop();  // close the other hosts' sessions first
   }
@@ -190,14 +196,24 @@ bool HttpsClient::ensure_connected() {
     log_e("%s", last_error_.c_str());
     return false;
   }
-  client_.setCACertBundle(x509_crt_bundle_start, x509_crt_bundle_end - x509_crt_bundle_start);
-  client_.setHandshakeTimeout(12);
+  if (!tls_) {
+    if (!sock_->connect(ip, 80, TIMEOUT_MS)) {
+      last_error_ = String("connection to ") + host_ + " failed";
+      log_e("%s", last_error_.c_str());
+      return false;
+    }
+    sock_->setNoDelay(true);
+    return true;
+  }
+  auto* tls = static_cast<NetworkClientSecure*>(sock_);
+  tls->setCACertBundle(x509_crt_bundle_start, x509_crt_bundle_end - x509_crt_bundle_start);
+  tls->setHandshakeTimeout(12);
   uint32_t t0 = millis();
-  bool connected = client_.connect(host_, 443, TIMEOUT_MS);
+  bool connected = tls->connect(host_, 443, TIMEOUT_MS);
   tls_ms_ = millis() - t0;
   if (!connected) {
     char msg[96] = "";
-    int code = client_.lastError(msg, sizeof msg);
+    int code = tls->lastError(msg, sizeof msg);
     last_error_ = String("secure connection to ") + host_ + " failed: ";
     last_error_ += code ? String(msg) + " (" + code + ")" : String("timed out or refused");
     last_error_ += "; free memory " + String(mem_free() / 1024) + " KB, largest block " +
@@ -217,11 +233,11 @@ bool HttpsClient::ensure_connected() {
 bool HttpsClient::read_line(String& out, uint32_t deadline) {
   out = "";
   for (;;) {
-    while (!client_.available()) {
-      if (!client_.connected() || (int32_t)(millis() - deadline) > 0) return false;
+    while (!sock_->available()) {
+      if (!sock_->connected() || (int32_t)(millis() - deadline) > 0) return false;
       delay(1);
     }
-    int ch = client_.read();
+    int ch = sock_->read();
     if (ch < 0) return false;
     if (ch == '\n') {
       if (out.endsWith("\r")) out.remove(out.length() - 1);
@@ -241,6 +257,7 @@ int HttpsClient::request(const char* method, const String& path, const String& h
   String p = path.length() > 48 ? path.substring(0, 48) + "..." : path;
   Serial.printf("[http] %s %s %s -> %d in %u ms", host_, method, p.c_str(), st, (unsigned)(millis() - t0));
   if (tls_ms_) Serial.printf(" (new TLS session %u ms)", (unsigned)tls_ms_);
+  if (!tls_) Serial.print(" (plain HTTP)");
   Serial.printf(", free %u/%u KB\n", (unsigned)(mem_free() / 1024), (unsigned)(mem_largest() / 1024));
   return st;
 }
@@ -251,19 +268,22 @@ int HttpsClient::request_impl(const char* method, const String& path, const Stri
   // and if it couldn't be read cleanly, don't trust the connection any more.
   if (!body_.finished()) body_.drain();
   if (body_.failed()) {
-    client_.stop();
+    sock_->stop();
     body_.begin(nullptr, 0, false, TIMEOUT_MS);
   }
   if (!keep_alive_) {
-    client_.stop();
+    sock_->stop();
     keep_alive_ = true;
   }
+  // Servers and routers drop idle connections, sometimes without telling us, and
+  // a request sent into such a connection only fails after the full timeout.
+  if (sock_->connected() && millis() - last_used_ > IDLE_REUSE_MS) sock_->stop();
 
   last_error_ = "";
   for (int attempt = 0; attempt < 2; ++attempt) {
-    bool reused = client_.connected();
+    bool reused = sock_->connected();
     if (!ensure_connected()) return -1;
-    while (client_.available()) client_.read();
+    while (sock_->available()) sock_->read();
 
     String req;
     req.reserve(256 + headers.length());
@@ -288,15 +308,19 @@ int HttpsClient::request_impl(const char* method, const String& path, const Stri
     }
     req += "\r\n";
 
-    bool ok = client_.write((const uint8_t*)req.c_str(), req.length()) == req.length();
-    if (ok && body_len) ok = client_.write(body, body_len) == body_len;
+    bool ok = sock_->write((const uint8_t*)req.c_str(), req.length()) == req.length();
+    if (ok && body_len) ok = sock_->write(body, body_len) == body_len;
 
+    // A reads-only request on a reused connection is retried on a fresh one
+    // sooner: a silently dead connection otherwise costs the full timeout.
+    bool idempotent = strcmp(method, "GET") == 0 || strcmp(method, "HEAD") == 0;
     String line;
-    uint32_t deadline = millis() + TIMEOUT_MS;
+    uint32_t deadline = millis() + (reused && idempotent ? REUSED_GET_TIMEOUT_MS : TIMEOUT_MS);
     if (ok) ok = read_line(line, deadline);
+    deadline = millis() + TIMEOUT_MS;
     if (!ok || !line.startsWith("HTTP/1.")) {
       last_error_ = String("no response from ") + host_;
-      client_.stop();
+      sock_->stop();
       if (reused) continue;  // stale keep-alive connection: retry once on a fresh one
       log_e("%s", last_error_.c_str());
       return -2;
@@ -311,7 +335,7 @@ int HttpsClient::request_impl(const char* method, const String& path, const Stri
       if (!read_line(line, deadline)) {
         last_error_ = String("response from ") + host_ + " was cut off";
         log_e("%s", last_error_.c_str());
-        client_.stop();
+        sock_->stop();
         return -3;
       }
       if (line.isEmpty()) break;
@@ -336,11 +360,12 @@ int HttpsClient::request_impl(const char* method, const String& path, const Stri
 
     bool no_body = status == 204 || status == 304 || strcmp(method, "HEAD") == 0;
     if (no_body) {
-      body_.begin(&client_, 0, false, TIMEOUT_MS);
+      body_.begin(sock_, 0, false, TIMEOUT_MS);
     } else {
-      body_.begin(&client_, chunked ? -1 : content_length_, chunked, TIMEOUT_MS);
+      body_.begin(sock_, chunked ? -1 : content_length_, chunked, TIMEOUT_MS);
     }
-    if (!keep_alive_ && no_body) client_.stop();
+    if (!keep_alive_ && no_body) sock_->stop();
+    last_used_ = millis();
     return status;
   }
   return -2;

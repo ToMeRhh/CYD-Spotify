@@ -105,29 +105,86 @@ uint32_t dominant_color(const uint16_t* px, int count) {
 
 }  // namespace
 
-uint16_t* art_decode(const uint8_t* jpg, size_t len, uint32_t* dominant_rgb) {
-  int w = 0, h = 0;
-  if (!jpeg_size(jpg, len, w, h)) return nullptr;
-  const int n = ART_SIZE * ART_SIZE;
-  uint16_t* px = (uint16_t*)heap_caps_malloc(n * 2, MALLOC_CAP_8BIT);
-  if (!px) return nullptr;
+namespace {
 
-  // Render with LovyanGFX's JPEG decoder into our buffer via a sprite wrapper.
+uint16_t* s_buf = nullptr;
+
+// Feeds LovyanGFX's JPEG decoder from the HTTP body: first the bytes we read
+// ahead to find the image size, then the rest straight from the socket.
+struct StreamSource : lgfx::DataWrapper {
+  Stream& in;
+  const uint8_t* head;
+  size_t head_len, head_pos = 0;
+  int32_t pos = 0;
+
+  StreamSource(Stream& s, const uint8_t* h, size_t n) : in(s), head(h), head_len(n) {}
+
+  int read(uint8_t* buf, uint32_t len) override {
+    uint32_t got = 0;
+    if (head_pos < head_len) {
+      got = min<uint32_t>(len, head_len - head_pos);
+      memcpy(buf, head + head_pos, got);
+      head_pos += got;
+    }
+    if (got < len) got += in.readBytes((char*)buf + got, len - got);
+    pos += got;
+    return got;
+  }
+  void skip(int32_t n) override {
+    uint8_t tmp[64];
+    while (n > 0) {
+      int r = read(tmp, min<int32_t>(n, sizeof tmp));
+      if (r <= 0) return;
+      n -= r;
+    }
+  }
+  bool seek(uint32_t off) override {
+    if ((int32_t)off < pos) return false;
+    skip(off - pos);
+    return pos == (int32_t)off;
+  }
+  void close() override {}
+  int32_t tell() override { return pos; }
+};
+
+}  // namespace
+
+uint16_t* art_buffer() {
+  if (!s_buf) s_buf = (uint16_t*)heap_caps_malloc(ART_SIZE * ART_SIZE * 2, MALLOC_CAP_8BIT);
+  return s_buf;
+}
+
+bool art_decode_stream(Stream& in, uint32_t* dominant_rgb) {
+  uint16_t* px = art_buffer();
+  if (!px) return false;
+  // The size is in the SOF marker near the start; read ahead far enough to find it.
+  constexpr size_t HEAD = 1024;
+  uint8_t* head = (uint8_t*)malloc(HEAD);
+  if (!head) return false;
+  size_t head_len = in.readBytes((char*)head, HEAD);
+  int w = 0, h = 0;
+  bool sized = jpeg_size(head, head_len, w, h);
+
+  const int n = ART_SIZE * ART_SIZE;
   lgfx::LGFX_Sprite spr;
   spr.setColorDepth(16);
   spr.setBuffer(px, ART_SIZE, ART_SIZE, 16);
   spr.fillScreen(0);
-  // Scale to cover the square (center-crop non-square images).
-  float scale = (float)ART_SIZE / (float)min(w, h);
-  int off_x = (int)((w * scale - ART_SIZE) / 2);
-  int off_y = (int)((h * scale - ART_SIZE) / 2);
-  bool ok = spr.drawJpg(jpg, len, 0, 0, ART_SIZE, ART_SIZE, off_x, off_y, scale, scale);
-  if (!ok) {
-    free(px);
-    return nullptr;
+  StreamSource src(in, head, head_len);
+  bool ok;
+  if (sized) {
+    // Scale to cover the square (center-crop non-square images).
+    float scale = (float)ART_SIZE / (float)min(w, h);
+    int off_x = (int)((w * scale - ART_SIZE) / 2);
+    int off_y = (int)((h * scale - ART_SIZE) / 2);
+    ok = spr.drawJpg(&src, 0, 0, ART_SIZE, ART_SIZE, off_x, off_y, scale, scale);
+  } else {
+    ok = spr.drawJpg(&src, 0, 0, ART_SIZE, ART_SIZE, 0, 0, 0.f, 0.f, lgfx::datum_t::middle_center);  // fit
   }
+  free(head);
+  if (!ok) return false;
   // The sprite stores big-endian RGB565; LVGL wants native little-endian.
   for (int i = 0; i < n; ++i) px[i] = (px[i] >> 8) | (px[i] << 8);
   if (dominant_rgb) *dominant_rgb = dominant_color(px, n);
-  return px;
+  return true;
 }

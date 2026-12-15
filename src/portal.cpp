@@ -346,5 +346,9 @@ void portal_begin(bool ap_mode) {
 void portal_loop() {
   if (!started) return;
   if (ap) dns.processNextRequest();
+  uint32_t t0 = millis();
   server.handleClient();
+  // The page shares the net task with Spotify calls, so a slow one shows here.
+  uint32_t ms = millis() - t0;
+  if (ms > 300) Serial.printf("[web] %s took %u ms\n", server.uri().c_str(), (unsigned)ms);
 }
