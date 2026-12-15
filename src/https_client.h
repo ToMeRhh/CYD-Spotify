@@ -61,6 +61,7 @@ class HttpsClient {
 
  private:
   bool ensure_connected();
+  bool close_others();
   int request_impl(const char* method, const String& path, const String& headers, const char* content_type,
                    const uint8_t* body, size_t body_len);
   bool read_line(String& out, uint32_t deadline);

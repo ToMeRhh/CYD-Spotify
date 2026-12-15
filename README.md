@@ -178,7 +178,7 @@ core 0  net task ── Wi-Fi / mDNS / web portal ── Spotify Web API (TLS ke
 - `src/https_client.*`: a small HTTP/1.1 client with keep-alive and chunked decoding. JSON is parsed as it
   streams, through ArduinoJson filters, so large responses never sit in RAM. TLS is checked against the Mozilla CA bundle built into ESP-IDF.
   Album art is fetched from Spotify's image CDN over plain HTTP and decoded as it arrives, into one buffer
-  reserved at boot: a second TLS session would cost ~40 KB of the ~100 KB this chip has free, and a
+  reserved for the first cover and then kept: a second TLS session would cost ~40 KB of the ~100 KB this chip has free, and a
   5 s handshake per cover. The images are public; your Spotify token never goes over plain HTTP.
 - `src/spotify.*`: PKCE auth, token refresh (rotating refresh tokens are saved), player and library calls.
   It uses the post-February-2026 endpoints (`/me/library`, `/playlists/{id}/items` and so on).

@@ -175,6 +175,16 @@ void fetch_art(const char* url) {
     publish_art_clear();
     return;
   }
+  if (!art_buffer()) {
+    // First cover: 45 KB in one piece only exists with no TLS session open.
+    spotify::close_connections();
+    if (!art_buffer()) {
+      art_failed(url);
+      return;
+    }
+    Serial.printf("[art] buffer reserved, free %u/%u KB\n", (unsigned)(mem_free() / 1024),
+                  (unsigned)(mem_largest() / 1024));
+  }
   // There is one art buffer (see art.h) and the UI may be showing it: ask the
   // UI to let go of it, and only write into it once it has.
   publish_art_clear();

@@ -165,6 +165,22 @@ static void forget(HttpsClient* c) {
     if (o == c) o = nullptr;
 }
 
+// mbedTLS allocation failures: SSL (-0x7F00), X509 (-0x2880), PK/bignum (-0x3F80, -0x0010).
+static bool is_out_of_memory(int code) {
+  return code == -0x7F00 || code == -0x2880 || code == -0x3F80 || code == -0x0010;
+}
+
+// Closes the other hosts' sessions. Returns true if any was open.
+bool HttpsClient::close_others() {
+  bool any = false;
+  for (auto* o : s_open)
+    if (o && o != this) {
+      o->stop();
+      any = true;
+    }
+  return any;
+}
+
 HttpsClient::HttpsClient(const char* host, bool tls)
     : host_(host), tls_(tls), sock_(tls ? (NetworkClient*)new NetworkClientSecure() : new NetworkClient()) {}
 
@@ -182,10 +198,8 @@ void HttpsClient::stop() {
 bool HttpsClient::ensure_connected() {
   if (sock_->connected()) return true;
   sock_->stop();
-  if (tls_ && mem_largest() < HANDSHAKE_RESERVE || mem_free() < HANDSHAKE_RESERVE + 20 * 1024) {
-    for (auto* o : s_open)
-      if (o && o != this) o->stop();  // close the other hosts' sessions first
-  }
+  if (tls_ && (mem_largest() < HANDSHAKE_RESERVE || mem_free() < HANDSHAKE_RESERVE + 20 * 1024))
+    close_others();
   if (WiFi.status() != WL_CONNECTED) {
     last_error_ = "Wi-Fi not connected";
     return false;
@@ -210,10 +224,17 @@ bool HttpsClient::ensure_connected() {
   tls->setHandshakeTimeout(12);
   uint32_t t0 = millis();
   bool connected = tls->connect(host_, 443, TIMEOUT_MS);
+  char msg[96] = "";
+  int code = connected ? 0 : tls->lastError(msg, sizeof msg);
+  if (!connected && is_out_of_memory(code) && close_others()) {
+    // Another session's buffers were in the way: try again without them.
+    tls->stop();
+    connected = tls->connect(host_, 443, TIMEOUT_MS);
+    code = connected ? 0 : tls->lastError(msg, sizeof msg);
+  }
   tls_ms_ = millis() - t0;
   if (!connected) {
-    char msg[96] = "";
-    int code = tls->lastError(msg, sizeof msg);
+    tls->stop();  // free what the failed handshake allocated before reporting memory
     last_error_ = String("secure connection to ") + host_ + " failed: ";
     last_error_ += code ? String(msg) + " (" + code + ")" : String("timed out or refused");
     last_error_ += "; free memory " + String(mem_free() / 1024) + " KB, largest block " +

@@ -5,7 +5,6 @@
 #include <Arduino.h>
 #include <lvgl.h>
 
-#include "art.h"
 #include "config.h"
 #include "display.h"
 #include "mem_report.h"
@@ -40,7 +39,6 @@ void setup() {
   check_boot_button();
   model_init();
   mem_mark("boot");
-  art_buffer();  // reserve the 45 KB album-art buffer while RAM is still in one piece
   photos_begin();  // SD card on SPI3 (touch is bit-banged, so they don't collide)
   display_init();
   mem_mark("display");
