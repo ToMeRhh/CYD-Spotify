@@ -31,7 +31,7 @@ lv_obj_t* tile_devices;
 lv_obj_t* tile_library;
 lv_obj_t* sheet_device;
 int32_t drag_from = 0, drag_dy = 0;
-const int SHEET_Y = 96, SHEET_H = 144, SHEET_ANIM_MS = 200, DRAG_CLOSE_PX = 40;
+const int SHEET_Y = 96, SHEET_H = 144, SHEET_ANIM_MS = 200, DRAG_CLOSE_PX = 40, DRAG_SLOP_PX = 8;
 
 lv_image_dsc_t art_dsc[2];
 int art_slot = 0;
@@ -239,12 +239,17 @@ void on_sheet_drag(lv_event_t* e) {
   }
 }
 
+// A press that turned into a drag of the sheet is not a tap on the tile under it.
+bool was_drag() { return drag_dy > DRAG_SLOP_PX; }
+
 void on_shuffle(lv_event_t*) {
+  if (was_drag()) return;
   pb.shuffle = !pb.shuffle;  // optimistic; the network task confirms or corrects it
   update_tiles();
   net_send(Cmd::ToggleShuffle);
 }
 void on_repeat(lv_event_t*) {
+  if (was_drag()) return;
   pb.repeat = pb.repeat == RepeatMode::Off       ? RepeatMode::Context
               : pb.repeat == RepeatMode::Context ? RepeatMode::Track
                                                  : RepeatMode::Off;  // same order as net.cpp
@@ -252,9 +257,13 @@ void on_repeat(lv_event_t*) {
   net_send(Cmd::CycleRepeat);
 }
 // The sheet stays open and slides away with the screen; it is reset when Now is unloaded.
-void on_devices(lv_event_t*) { ui_go(Screen::Devices); }
-void on_library(lv_event_t*) { ui_go(Screen::Library); }
-void on_unloaded(lv_event_t*) { now_menu_close(); }
+void on_devices(lv_event_t*) {
+  if (!was_drag()) ui_go(Screen::Devices);
+}
+void on_library(lv_event_t*) {
+  if (!was_drag()) ui_go(Screen::Library);
+}
+void on_screen_change(lv_event_t*) { now_menu_close(); }
 
 lv_obj_t* menu_tile(const char* icon, const char* text, int x, lv_event_cb_t cb) {
   lv_obj_t* t = lv_obj_create(sheet);
@@ -267,6 +276,7 @@ lv_obj_t* menu_tile(const char* icon, const char* text, int x, lv_event_cb_t cb)
   lv_obj_set_style_bg_color(t, lv_color_hex(0x3A3A42), LV_STATE_PRESSED);
   lv_obj_set_scrollable(t, false);
   lv_obj_set_clickable(t, true);
+  lv_obj_add_flag(t, LV_OBJ_FLAG_EVENT_BUBBLE);  // so a drag that starts on a tile moves the sheet
   lv_obj_t* ic = ui_label(t, &font_icons_24, COL_TEXT, icon);
   lv_obj_align(ic, LV_ALIGN_CENTER, 0, -9);
   lv_obj_t* l = ui_label(t, &font_text_12, COL_TEXT2, text);
@@ -320,7 +330,9 @@ void create_menu() {
   lv_obj_set_size(sheet_device, SCREEN_W - 24, 16);
   lv_obj_set_pos(sheet_device, 12, 206 - SHEET_Y);
 
-  lv_obj_add_event_cb(scr, on_unloaded, LV_EVENT_SCREEN_UNLOADED, nullptr);
+  lv_obj_add_event_cb(scr, on_screen_change, LV_EVENT_SCREEN_UNLOADED, nullptr);
+  // Also on the way back in: an interrupted screen change never sends UNLOADED.
+  lv_obj_add_event_cb(scr, on_screen_change, LV_EVENT_SCREEN_LOAD_START, nullptr);
 }
 
 lv_obj_t* row_button(const char* icon, const lv_font_t* font, int size, int cx, lv_event_cb_t cb) {

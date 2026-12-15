@@ -173,6 +173,27 @@ void menu_checks() {
   sim_advance(250);
   if (!sheet_open()) sim_fail("menu_drag_close", "a short drag should spring back open");
 
+  // menu_drag_from_tile: a dismiss drag that starts on a tile closes the sheet and presses nothing
+  sim_drag(126, 156, 126, 235);
+  sim_advance(250);
+  if (!sheet_closed()) sim_fail("menu_drag_from_tile", "dragging down from a tile should close the sheet");
+  if (sim_last_cmd != Cmd::CycleRepeat || sim_cmd_count != before + 2)
+    sim_fail("menu_drag_from_tile", "dragging from the repeat tile must not send a command");
+  open_menu();
+  sim_drag(198, 156, 198, 235);
+  sim_advance(300);
+  if (ui_current() != Screen::Now) sim_fail("menu_drag_from_tile", "dragging from the Devices tile must not switch screens");
+  if (!sheet_closed()) sim_fail("menu_drag_from_tile", "dragging down from the Devices tile should close the sheet");
+  open_menu();
+
+  // menu_interrupted_leave: back to Now while the slide to Devices is still running
+  tap_center(w.tile_devices);
+  sim_advance(80);
+  ui_go(Screen::Now);
+  sim_advance(300);
+  if (!sheet_closed()) sim_fail("menu_interrupted_leave", "sheet should be closed after an interrupted screen change");
+  open_menu();
+
   // menu_devices, then menu_reset_on_return
   tap_center(w.tile_devices);
   sim_advance(300);
