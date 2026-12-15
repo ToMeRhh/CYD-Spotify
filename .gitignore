@@ -8,3 +8,5 @@ sdkconfig.cyd
 sdkconfig.cyd2usb
 sdkconfig.old
 managed_components/
+tools/sim/build/
+tools/sim/out/

@@ -164,6 +164,17 @@ which never leaves the device.
 
 Serial logs are at 115200 baud (`pio device monitor`). For more detail, build with `-DCORE_DEBUG_LEVEL=3` in `platformio.ini`; the log then shows free heap after linking and any album-art failures.
 
+## Development
+
+To see UI changes without flashing the board, draw the screens on your computer:
+
+```bash
+pio run -e cyd          # once, so PlatformIO downloads LVGL
+tools/sim/sim.sh render # build the native renderer and draw the Now Playing scenarios
+```
+
+The images land in `tools/sim/out/`. `tools/sim/sim.sh test` runs the UI unit tests. It needs only gcc/g++.
+
 ## How it works
 
 ```
