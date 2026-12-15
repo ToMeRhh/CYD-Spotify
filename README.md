@@ -9,7 +9,7 @@ It runs on the board on its own: Wi-Fi straight to the Spotify Web API, with no 
 - **Spotify Connect**: move playback to any of your devices. If nothing is playing, it wakes the device you last used.
 - **Setup from your phone**: scan a QR code to join the setup hotspot, then scan another to link your account. No passwords or tokens are compiled into the firmware.
 - **Modern auth**: Authorization Code with PKCE. There's no client secret on the device, and redirect URIs follow Spotify's 2025 rules.
-- **Photo screensaver**: upload photos from your phone (cropped to the screen in the browser). They're stored on the SD card, or in flash if there's no card. While music plays, a small album-art thumbnail sits in a corner.
+- **Photo screensaver**: upload photos from your phone (cropped to the screen in the browser). They're stored on the SD card, or in flash if there's no card. While music plays, a small album-art card with moving equalizer bars sits in the bottom-right corner.
 - **Quiet hours**: the screen turns fully off at night (for example 23:00–07:00), in your time zone via NTP. A tap still wakes it.
 - Inter typeface with Latin-extended and Hebrew glyphs (RTL aware) and Material Icons.
 
@@ -108,8 +108,8 @@ Open the device page and tap **Screen & photos**.
   - With no photos at all, the screensaver shows a clock that moves to a new spot every minute.
   - Up to 200 photos. To delete one, tap its ×; if it's on screen right now, the slideshow moves on to the next photo.
 - **Screensaver settings.** Choose how long to wait before it starts (30 s to 30 min) and how long each photo stays up (5 s to 10 min).
-- **Music indicator.** While Spotify is playing, the album art shows as a small thumbnail in a corner, or a small
-  equalizer animation if the art hasn't loaded. It moves to another corner with each photo so nothing stays lit in one spot.
+- **Music indicator.** While Spotify is playing, a card in the bottom-right corner shows the album art with
+  moving equalizer bars next to it (just the bars if the art hasn't loaded). It disappears when playback pauses.
 - **Quiet hours.** Set a range such as 23:00 → 07:00 and your time zone. During quiet hours the backlight and panel
   switch fully off. A tap wakes the screen as normal; after the same idle time as the screensaver it goes dark again instead of showing photos.
   Quiet hours also apply while the display is waiting for Wi-Fi or for you to re-link Spotify. When quiet hours end,

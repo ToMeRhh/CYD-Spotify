@@ -3,3 +3,8 @@
 tools/.fonts/
 *.bin
 dist/
+# ESP-IDF build: generated from sdkconfig.defaults, and downloaded components
+sdkconfig.cyd
+sdkconfig.cyd2usb
+sdkconfig.old
+managed_components/

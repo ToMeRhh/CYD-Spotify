@@ -27,7 +27,10 @@ constexpr uint8_t BRIGHTNESS_SAVER = 210;
 constexpr int MAX_DECODE_TRIES = 3;     // per photo change (e.g. SD card pulled)
 constexpr int THUMB = 64;           // album art thumbnail edge
 constexpr int CARD_PAD = 6;
-constexpr int ART_CARD = THUMB + 2 * CARD_PAD;
+constexpr int EQ_BAR_W = 4, EQ_GAP = 3;
+constexpr int EQ_W = 4 * EQ_BAR_W + 3 * EQ_GAP;  // four bars
+constexpr int ART_CARD_H = THUMB + 2 * CARD_PAD;
+constexpr int ART_CARD_W = ART_CARD_H + EQ_W + CARD_PAD;  // thumbnail, then the bars
 constexpr int EQ_CARD = 44;
 constexpr int MARGIN = 10;
 constexpr uint16_t CARD_COLOR = 0x0841;  // near-black
@@ -42,7 +45,6 @@ size_t next_index = 0;
 uint32_t list_version = 0;
 String current_photo;  // "" = clock fallback
 uint32_t next_change = 0;
-int corner = 0;
 
 // Music indicator
 Indicator shown = Indicator::None;
@@ -89,8 +91,9 @@ bool draw_photo(const String& name) {
   FileWrapper w(f);
   gfx().fillScreen(TFT_BLACK);
   // Scale 0 = fit inside the screen, so a photo that didn't come from the web
-  // page still decodes quickly (TJpgDec's 1/2..1/8 modes) and centred.
-  bool ok = gfx().drawJpg(&w, SCREEN_W / 2, SCREEN_H / 2, SCREEN_W, SCREEN_H, 0, 0, 0.0f, 0.0f, lgfx::middle_center);
+  // page still decodes quickly (TJpgDec's 1/2..1/8 modes). x/y is the top-left
+  // of the box to fit into; the datum centres the picture inside that box.
+  bool ok = gfx().drawJpg(&w, 0, 0, SCREEN_W, SCREEN_H, 0, 0, 0.0f, 0.0f, lgfx::middle_center);
   f.close();
   return ok;
 }
@@ -111,10 +114,11 @@ void draw_clock() {
   gfx().setTextSize(1);
 }
 
-void place_indicator(int size) {
-  // Rotate through the four corners (one per photo) to avoid burn-in.
-  ind_x = (corner == 1 || corner == 2) ? SCREEN_W - size - MARGIN : MARGIN;
-  ind_y = (corner >= 2) ? SCREEN_H - size - MARGIN : MARGIN;
+// Always the bottom-right corner: an LCD doesn't burn in, and a fixed spot is
+// where the eye learns to look.
+void place_indicator(int w, int h) {
+  ind_x = SCREEN_W - w - MARGIN;
+  ind_y = SCREEN_H - h - MARGIN;
 }
 
 void panel_wake() {
@@ -151,26 +155,35 @@ void build_thumb(const uint16_t* art) {
     }
 }
 
-void draw_art_indicator(const uint16_t* art) {
-  if (!thumb) return;
-  build_thumb(art);
-  gfx().fillRoundRect(ind_x, ind_y, ART_CARD, ART_CARD, 12, CARD_COLOR);
-  gfx().pushImage(ind_x + CARD_PAD, ind_y + CARD_PAD, THUMB, THUMB, (lgfx::rgb565_t*)thumb);
-}
-
+// Four bars that wander smoothly towards random targets: the "playing" cue.
+// Drawn in the card at the indicator's current size.
 void draw_eq_frame() {
-  // Four bars that wander smoothly towards random targets.
   for (auto& lv : eq_level) {
     int target = random(4, 27);
     lv = (lv + target) / 2;
   }
-  const int bw = 5, gap = 3, maxh = 26;
-  int x0 = ind_x + (EQ_CARD - (4 * bw + 3 * gap)) / 2;
-  int base = ind_y + (EQ_CARD + maxh) / 2;
+  constexpr int maxh = 26;
+  int x0, base;
+  if (shown == Indicator::Art) {
+    x0 = ind_x + ART_CARD_H;  // right of the thumbnail, bottom-aligned with it
+    base = ind_y + CARD_PAD + THUMB;
+  } else {
+    x0 = ind_x + (EQ_CARD - EQ_W) / 2;
+    base = ind_y + (EQ_CARD + maxh) / 2;
+  }
   gfx().startWrite();
-  gfx().fillRect(x0, base - maxh, 4 * bw + 3 * gap, maxh, CARD_COLOR);
-  for (int i = 0; i < 4; ++i) gfx().fillRect(x0 + i * (bw + gap), base - eq_level[i], bw, eq_level[i], EQ_COLOR);
+  gfx().fillRect(x0, base - maxh, EQ_W, maxh, CARD_COLOR);
+  for (int i = 0; i < 4; ++i)
+    gfx().fillRect(x0 + i * (EQ_BAR_W + EQ_GAP), base - eq_level[i], EQ_BAR_W, eq_level[i], EQ_COLOR);
   gfx().endWrite();
+}
+
+void draw_art_indicator(const uint16_t* art) {
+  if (!thumb) return;
+  build_thumb(art);
+  gfx().fillRoundRect(ind_x, ind_y, ART_CARD_W, ART_CARD_H, 12, CARD_COLOR);
+  gfx().pushImage(ind_x + CARD_PAD, ind_y + CARD_PAD, THUMB, THUMB, (lgfx::rgb565_t*)thumb);
+  draw_eq_frame();
 }
 
 void draw_eq_indicator() {
@@ -210,7 +223,6 @@ void render(bool advance) {
       drawn = draw_photo(name);
       if (drawn) current_photo = name;
     }
-    corner = (corner + 1) % 4;
   } else if (current_photo.length()) {
     drawn = draw_photo(current_photo);
   }
@@ -223,10 +235,10 @@ void render(bool advance) {
   shown = wanted_indicator(&art);
   shown_art = art;
   if (shown == Indicator::Art) {
-    place_indicator(ART_CARD);
+    place_indicator(ART_CARD_W, ART_CARD_H);
     draw_art_indicator(art);
   } else if (shown == Indicator::Equalizer) {
-    place_indicator(EQ_CARD);
+    place_indicator(EQ_CARD, EQ_CARD);
     draw_eq_indicator();
   }
   fade_to(BRIGHTNESS_SAVER);
@@ -243,7 +255,7 @@ void update_indicator() {
   const uint16_t* art;
   Indicator want = wanted_indicator(&art);
   if (want == shown && (want != Indicator::Art || art == shown_art)) {
-    if (shown == Indicator::Equalizer && (int32_t)(millis() - next_eq_frame) >= 0) {
+    if (shown != Indicator::None && (int32_t)(millis() - next_eq_frame) >= 0) {
       next_eq_frame = millis() + 110;
       draw_eq_frame();
     }
