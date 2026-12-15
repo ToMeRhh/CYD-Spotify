@@ -6,6 +6,7 @@
 #include "config.h"
 #include "sim.h"
 #include "ui/title_fit.h"
+#include "ui/ui.h"
 #include "ui/ui_internal.h"
 
 namespace {
@@ -101,6 +102,110 @@ void check_hits(const char* sc) {
   if (sim_hit(32, 210) != w.like) FAILF(sc, "a tap at (32,210) should hit like");
 }
 
+bool sheet_open() {
+  NowWidgets w = now_widgets();
+  return visible(w.sheet) && visible(w.overlay) && box(w.sheet).y1 == 96;
+}
+bool sheet_closed() {
+  NowWidgets w = now_widgets();
+  return w.sheet && !visible(w.sheet) && !visible(w.overlay);
+}
+lv_obj_t* tile_icon(lv_obj_t* tile) { return tile ? lv_obj_get_child(tile, 0) : nullptr; }
+void open_menu() {
+  sim_tap(288, 210);
+  sim_advance(250);
+}
+void tap_center(lv_obj_t* o) {
+  lv_area_t a = box(o);
+  sim_tap((a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2);
+}
+
+void menu_checks() {
+  NowWidgets w = now_widgets();
+  if (!w.sheet || !w.overlay || !w.tile_shuffle || !w.tile_repeat || !w.tile_devices || !w.tile_library ||
+      !w.sheet_device)
+    return (void)sim_fail("menu", "menu widgets missing");
+
+  // menu_open: shuffle on, repeat one
+  PlaybackState pb = sim_pb("Californication", "Red Hot Chili Peppers", true);
+  pb.shuffle = true;
+  pb.repeat = RepeatMode::Track;
+  show("menu_closed", pb, true);
+  if (!sheet_closed()) sim_fail("menu_open", "sheet should start closed");
+  open_menu();
+  if (!sheet_open()) FAILF("menu_open", "sheet not open at y 96 (y %d)", (int)box(w.sheet).y1);
+  sim_render("menu");
+  if (strcmp(lv_label_get_text(tile_icon(w.tile_repeat)), ICON_REPEAT_ONE))
+    sim_fail("menu_open", "repeat tile should show repeat-one");
+  if (!lv_color_eq(lv_obj_get_style_text_color(tile_icon(w.tile_shuffle), LV_PART_MAIN), COL_ACCENT))
+    sim_fail("menu_open", "shuffle tile should be accent when shuffle is on");
+  if (strcmp(lv_label_get_text(w.sheet_device), "Playing on Living room"))
+    FAILF("menu_open", "device line is \"%s\"", lv_label_get_text(w.sheet_device));
+
+  // menu_shuffle: the tile flips at once and the command goes out
+  int before = sim_cmd_count;
+  tap_center(w.tile_shuffle);
+  if (sim_cmd_count != before + 1 || sim_last_cmd != Cmd::ToggleShuffle)
+    sim_fail("menu_shuffle", "tapping shuffle should send ToggleShuffle");
+  if (!lv_color_eq(lv_obj_get_style_text_color(tile_icon(w.tile_shuffle), LV_PART_MAIN), COL_TEXT))
+    sim_fail("menu_shuffle", "shuffle tile should turn off at once");
+  if (!sheet_open()) sim_fail("menu_shuffle", "sheet should stay open");
+
+  // menu_repeat: Track -> Off
+  tap_center(w.tile_repeat);
+  if (sim_last_cmd != Cmd::CycleRepeat) sim_fail("menu_repeat", "tapping repeat should send CycleRepeat");
+  if (strcmp(lv_label_get_text(tile_icon(w.tile_repeat)), ICON_REPEAT) ||
+      !lv_color_eq(lv_obj_get_style_text_color(tile_icon(w.tile_repeat), LV_PART_MAIN), COL_TEXT))
+    sim_fail("menu_repeat", "repeat tile should show repeat, off, after repeat-one");
+
+  // menu_close_overlay
+  sim_tap(160, 40);
+  sim_advance(250);
+  if (!sheet_closed()) sim_fail("menu_close_overlay", "tapping the dimmed area should close the sheet");
+
+  // menu_drag_close
+  open_menu();
+  sim_drag(160, 110, 160, 200);
+  sim_advance(250);
+  if (!sheet_closed()) sim_fail("menu_drag_close", "dragging the sheet down should close it");
+  open_menu();
+  sim_drag(160, 110, 160, 125);
+  sim_advance(250);
+  if (!sheet_open()) sim_fail("menu_drag_close", "a short drag should spring back open");
+
+  // menu_devices, then menu_reset_on_return
+  tap_center(w.tile_devices);
+  sim_advance(300);
+  if (ui_current() != Screen::Devices) sim_fail("menu_devices", "Devices tile should open the Devices screen");
+  ui_go(Screen::Now);
+  sim_advance(300);
+  if (!sheet_closed()) sim_fail("menu_reset_on_return", "sheet should be closed after coming back from Devices");
+  open_menu();
+  tap_center(w.tile_library);
+  sim_advance(300);
+  if (ui_current() != Screen::Library) sim_fail("menu_library", "Library tile should open the Library screen");
+  ui_go(Screen::Now);
+  sim_advance(300);
+  open_menu();
+  ui_resume_now_playing();  // what the screensaver calls on its way out
+  sim_advance(20);
+  if (!sheet_closed()) sim_fail("menu_reset_on_return", "ui_resume_now_playing should close the sheet");
+  open_menu();
+  ui_repaint();
+  sim_advance(20);
+  if (!sheet_closed()) sim_fail("menu_reset_on_return", "ui_repaint should close the sheet");
+
+  // menu_no_device
+  PlaybackState nd = sim_pb("Yellow", "Coldplay", false);
+  nd.has_device = false;
+  show("menu_no_device_closed", nd, true);
+  open_menu();
+  sim_render("menu_no_device");
+  if (strcmp(lv_label_get_text(w.sheet_device), "No active device"))
+    FAILF("menu_no_device", "device line is \"%s\"", lv_label_get_text(w.sheet_device));
+  now_menu_close();
+}
+
 struct Case { const char* name; const char* title; const char* artist; int font; };
 
 }  // namespace
@@ -143,6 +248,8 @@ int main() {
   PlaybackState pl = sim_pb("Paused and liked", "Test Artist", false);
   pl.liked = true;
   show("paused_liked", pl, true);
+
+  menu_checks();
 
   int f = sim_failures();
   printf(f ? "render: %d check(s) failed\n" : "render: all checks passed\n", f);

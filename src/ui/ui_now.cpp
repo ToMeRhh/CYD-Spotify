@@ -22,6 +22,17 @@ lv_obj_t* seek_hit;  // the seek bar's touch area, mostly above the bar
 lv_obj_t* btn_like;
 lv_obj_t* btn_menu;
 
+// Menu sheet
+lv_obj_t* overlay;
+lv_obj_t* sheet;
+lv_obj_t* tile_shuffle;
+lv_obj_t* tile_repeat;
+lv_obj_t* tile_devices;
+lv_obj_t* tile_library;
+lv_obj_t* sheet_device;
+int32_t drag_from = 0, drag_dy = 0;
+const int SHEET_Y = 96, SHEET_H = 144, SHEET_ANIM_MS = 200, DRAG_CLOSE_PX = 40;
+
 lv_image_dsc_t art_dsc[2];
 int art_slot = 0;
 uint16_t* art_pixels = nullptr;  // owned; shown by art_img
@@ -163,7 +174,154 @@ void on_like(lv_event_t*) {
   pb.liked = !pb.liked;
   net_send(Cmd::ToggleLike);
 }
-void on_menu(lv_event_t*) {}
+// --- menu sheet ---------------------------------------------------------------
+
+void update_tiles() {
+  set_icon(tile_shuffle, ICON_SHUFFLE, pb.shuffle ? COL_ACCENT : COL_TEXT);
+  set_icon(tile_repeat, pb.repeat == RepeatMode::Track ? ICON_REPEAT_ONE : ICON_REPEAT,
+           pb.repeat == RepeatMode::Off ? COL_TEXT : COL_ACCENT);
+  if (pb.has_device) {
+    char buf[64];
+    snprintf(buf, sizeof buf, "Playing on %s", pb.device.name);
+    lv_label_set_text(sheet_device, buf);
+  } else {
+    lv_label_set_text(sheet_device, "No active device");
+  }
+  lv_obj_set_style_text_color(sheet_device, pb.has_device ? COL_ACCENT : COL_TEXT2, 0);
+}
+
+void sheet_y_cb(void* o, int32_t v) { lv_obj_set_y((lv_obj_t*)o, v); }
+
+void sheet_closed_cb(lv_anim_t*) {
+  lv_obj_set_hidden(sheet, true);
+  lv_obj_set_hidden(overlay, true);
+}
+
+void sheet_slide(int32_t to, bool closing) {
+  lv_anim_delete(sheet, sheet_y_cb);
+  lv_anim_t a;
+  lv_anim_init(&a);
+  lv_anim_set_var(&a, sheet);
+  lv_anim_set_exec_cb(&a, sheet_y_cb);
+  lv_anim_set_values(&a, lv_obj_get_y(sheet), to);
+  lv_anim_set_duration(&a, SHEET_ANIM_MS);
+  lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+  if (closing) lv_anim_set_completed_cb(&a, sheet_closed_cb);
+  lv_anim_start(&a);
+}
+
+void menu_open() {
+  update_tiles();
+  lv_obj_set_y(sheet, SCREEN_H);
+  lv_obj_set_hidden(overlay, false);
+  lv_obj_set_hidden(sheet, false);
+  lv_obj_fade_in(overlay, SHEET_ANIM_MS, 0);
+  sheet_slide(SHEET_Y, false);
+}
+
+void on_menu(lv_event_t*) { menu_open(); }
+void on_overlay(lv_event_t*) { sheet_slide(SCREEN_H, true); }
+
+// Drag the sheet down to close it; a short drag springs back.
+void on_sheet_drag(lv_event_t* e) {
+  lv_event_code_t code = lv_event_get_code(e);
+  lv_point_t p;
+  lv_indev_get_point(lv_indev_active(), &p);
+  if (code == LV_EVENT_PRESSED) {
+    lv_anim_delete(sheet, sheet_y_cb);
+    drag_from = p.y;
+    drag_dy = 0;
+  } else if (code == LV_EVENT_PRESSING) {
+    drag_dy = p.y > drag_from ? p.y - drag_from : 0;
+    lv_obj_set_y(sheet, SHEET_Y + drag_dy);
+  } else {  // released / press lost
+    sheet_slide(drag_dy > DRAG_CLOSE_PX ? SCREEN_H : SHEET_Y, drag_dy > DRAG_CLOSE_PX);
+  }
+}
+
+void on_shuffle(lv_event_t*) {
+  pb.shuffle = !pb.shuffle;  // optimistic; the network task confirms or corrects it
+  update_tiles();
+  net_send(Cmd::ToggleShuffle);
+}
+void on_repeat(lv_event_t*) {
+  pb.repeat = pb.repeat == RepeatMode::Off       ? RepeatMode::Context
+              : pb.repeat == RepeatMode::Context ? RepeatMode::Track
+                                                 : RepeatMode::Off;  // same order as net.cpp
+  update_tiles();
+  net_send(Cmd::CycleRepeat);
+}
+// The sheet stays open and slides away with the screen; it is reset when Now is unloaded.
+void on_devices(lv_event_t*) { ui_go(Screen::Devices); }
+void on_library(lv_event_t*) { ui_go(Screen::Library); }
+void on_unloaded(lv_event_t*) { now_menu_close(); }
+
+lv_obj_t* menu_tile(const char* icon, const char* text, int x, lv_event_cb_t cb) {
+  lv_obj_t* t = lv_obj_create(sheet);
+  ui_reset_style(t);
+  lv_obj_set_size(t, 68, 76);
+  lv_obj_set_pos(t, x, 118 - SHEET_Y);
+  lv_obj_set_style_radius(t, 12, 0);
+  lv_obj_set_style_bg_color(t, COL_SURFACE2, 0);
+  lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(t, lv_color_hex(0x3A3A42), LV_STATE_PRESSED);
+  lv_obj_set_scrollable(t, false);
+  lv_obj_set_clickable(t, true);
+  lv_obj_t* ic = ui_label(t, &font_icons_24, COL_TEXT, icon);
+  lv_obj_align(ic, LV_ALIGN_CENTER, 0, -9);
+  lv_obj_t* l = ui_label(t, &font_text_12, COL_TEXT2, text);
+  lv_obj_align(l, LV_ALIGN_CENTER, 0, 19);
+  lv_obj_add_event_cb(t, cb, LV_EVENT_CLICKED, nullptr);
+  return t;
+}
+
+void create_menu() {
+  overlay = lv_obj_create(scr);
+  ui_reset_style(overlay);
+  lv_obj_set_size(overlay, SCREEN_W, SCREEN_H);
+  lv_obj_set_style_bg_color(overlay, lv_color_black(), 0);
+  lv_obj_set_style_bg_opa(overlay, LV_OPA_60, 0);
+  lv_obj_set_clickable(overlay, true);
+  lv_obj_set_scrollable(overlay, false);
+  lv_obj_add_event_cb(overlay, on_overlay, LV_EVENT_CLICKED, nullptr);
+  lv_obj_set_hidden(overlay, true);
+
+  // Taller than it shows, so its bottom corners sit below the screen edge.
+  sheet = lv_obj_create(scr);
+  ui_reset_style(sheet);
+  lv_obj_set_size(sheet, SCREEN_W, SHEET_H + 16);
+  lv_obj_set_pos(sheet, 0, SCREEN_H);
+  lv_obj_set_style_bg_color(sheet, COL_SURFACE, 0);
+  lv_obj_set_style_bg_opa(sheet, LV_OPA_COVER, 0);
+  lv_obj_set_style_radius(sheet, 14, 0);
+  lv_obj_set_clickable(sheet, true);
+  lv_obj_set_scrollable(sheet, false);
+  lv_obj_add_event_cb(sheet, on_sheet_drag, LV_EVENT_PRESSED, nullptr);
+  lv_obj_add_event_cb(sheet, on_sheet_drag, LV_EVENT_PRESSING, nullptr);
+  lv_obj_add_event_cb(sheet, on_sheet_drag, LV_EVENT_RELEASED, nullptr);
+  lv_obj_add_event_cb(sheet, on_sheet_drag, LV_EVENT_PRESS_LOST, nullptr);
+  lv_obj_set_hidden(sheet, true);
+
+  lv_obj_t* handle = lv_obj_create(sheet);
+  ui_reset_style(handle);
+  lv_obj_set_size(handle, 32, 4);
+  lv_obj_set_pos(handle, 144, 7);
+  lv_obj_set_style_radius(handle, 2, 0);
+  lv_obj_set_style_bg_color(handle, COL_TEXT3, 0);
+  lv_obj_set_style_bg_opa(handle, LV_OPA_COVER, 0);
+
+  tile_shuffle = menu_tile(ICON_SHUFFLE, "Shuffle", 12, on_shuffle);
+  tile_repeat = menu_tile(ICON_REPEAT, "Repeat", 88, on_repeat);
+  tile_devices = menu_tile(ICON_DEVICES, "Devices", 164, on_devices);
+  tile_library = menu_tile(ICON_LIBRARY, "Library", 240, on_library);
+
+  sheet_device = ui_label(sheet, &font_text_12, COL_TEXT2, "");
+  lv_label_set_long_mode(sheet_device, LV_LABEL_LONG_MODE_DOTS);
+  lv_obj_set_size(sheet_device, SCREEN_W - 24, 16);
+  lv_obj_set_pos(sheet_device, 12, 206 - SHEET_Y);
+
+  lv_obj_add_event_cb(scr, on_unloaded, LV_EVENT_SCREEN_UNLOADED, nullptr);
+}
 
 lv_obj_t* row_button(const char* icon, const lv_font_t* font, int size, int cx, lv_event_cb_t cb) {
   lv_obj_t* b = ui_icon_button(scr, icon, font, size, cb);
@@ -269,6 +427,8 @@ lv_obj_t* now_create() {
   btn_menu = row_button(ICON_MORE_HORIZ, &font_icons_24, 48, 288, on_menu);
   lv_obj_set_style_text_color(lv_obj_get_child(btn_menu, 0), COL_TEXT2, 0);
 
+  create_menu();  // last, so it draws over everything
+
   for (int i = 0; i < 2; ++i) {
     memset(&art_dsc[i], 0, sizeof(lv_image_dsc_t));
     art_dsc[i].header.magic = LV_IMAGE_HEADER_MAGIC;
@@ -301,6 +461,7 @@ void now_update_playback(const PlaybackState& n) {
   bool can_like = pb.has_item && !pb.is_episode;
   set_icon(btn_like, pb.liked ? ICON_FAVORITE : ICON_FAVORITE_BORDER, pb.liked ? COL_ACCENT : COL_TEXT2);
   lv_obj_set_style_opa(btn_like, can_like ? LV_OPA_COVER : LV_OPA_40, 0);
+  update_tiles();
 
   if (!pb.has_item) {
     lv_label_set_text(t_time, "");
@@ -340,7 +501,17 @@ void now_tick() {
 }
 
 NowWidgets now_widgets() {
-  return {art_img, title, suffix, artist, t_time, seek, seek_hit, btn_like, btn_prev, btn_play, btn_next, btn_menu};
+  return {art_img, title, suffix, artist, t_time, seek, seek_hit, btn_like, btn_prev, btn_play, btn_next, btn_menu,
+          overlay, sheet, tile_shuffle, tile_repeat, tile_devices, tile_library, sheet_device};
+}
+
+void now_menu_close() {
+  lv_anim_delete(sheet, nullptr);
+  lv_anim_delete(overlay, nullptr);
+  lv_obj_set_style_opa(overlay, LV_OPA_COVER, 0);
+  lv_obj_set_y(sheet, SCREEN_H);
+  lv_obj_set_hidden(sheet, true);
+  lv_obj_set_hidden(overlay, true);
 }
 
 bool ui_now_playing() { return has_pb && pb.has_item && pb.playing; }

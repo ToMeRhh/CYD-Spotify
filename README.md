@@ -84,8 +84,8 @@ That's it. The refresh token is kept in flash, so you only do this once.
 
 | Where | Action |
 |---|---|
-| Now Playing | Tap ⏮ ⏯ ⏭; drag the progress bar to seek |
-| Bottom bar | 🔀 shuffle · 🔁 repeat (all → one → off) · ♡ like · 📱 devices & volume · ♫ library |
+| Now Playing | Tap ⏮ ⏯ ⏭; drag the progress bar to seek; ♡ likes the song |
+| ⋯ menu | 🔀 shuffle · 🔁 repeat (all → one → off) · 📱 devices & volume · ♫ library, and which device is playing. Tap outside or drag it down to close |
 | Library | Switch tabs at the top; tap the active tab again to refresh; tap an item to play it |
 | Devices | Volume slider and ± buttons; tap a device to move playback there |
 

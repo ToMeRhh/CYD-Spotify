@@ -172,11 +172,13 @@ void ui_go(Screen s) {
 // ---------------------------------------------------------------------------
 
 void ui_repaint() {
+  now_menu_close();  // never wake from the screensaver into an open menu
   lv_obj_invalidate(lv_screen_active());
   lv_obj_invalidate(lv_layer_top());
 }
 
 void ui_resume_now_playing() {
+  now_menu_close();
   // Never override the setup / re-link screen.
   if (current != Screen::Setup && current != Screen::Now) {
     if (current == Screen::Library) lib_on_hide();

@@ -31,8 +31,11 @@ void now_tick();
 struct NowWidgets {
   lv_obj_t *art, *title, *suffix, *artist, *time, *seek, *seek_hit;
   lv_obj_t *like, *prev, *play, *next, *menu;
+  lv_obj_t *overlay, *sheet, *tile_shuffle, *tile_repeat, *tile_devices, *tile_library, *sheet_device;
 };
 NowWidgets now_widgets();
+// Closes the menu sheet at once, without animation.
+void now_menu_close();
 
 lv_obj_t* lib_create();
 void lib_on_show();

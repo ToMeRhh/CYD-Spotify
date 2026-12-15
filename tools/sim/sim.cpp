@@ -153,6 +153,17 @@ void sim_tap(int x, int y) {
   sim_advance(60);
 }
 
+void sim_drag(int x0, int y0, int x1, int y1) {
+  g_tx = x0, g_ty = y0, g_pressed = true;
+  sim_advance(60);
+  for (int i = 1; i <= 10; ++i) {
+    g_tx = x0 + (x1 - x0) * i / 10, g_ty = y0 + (y1 - y0) * i / 10;
+    sim_advance(30);
+  }
+  g_pressed = false;
+  sim_advance(60);
+}
+
 void sim_fail(const char* scenario, const char* why) {
   printf("FAIL %s: %s\n", scenario, why);
   ++g_fails;
