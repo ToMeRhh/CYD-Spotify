@@ -1,0 +1,54 @@
+# ESP-IDF settings for building Arduino-ESP32 from source. Mostly what the
+# prebuilt Arduino libraries use, plus the reason this build exists: mbedTLS
+# dynamic buffers. Edit here, then delete sdkconfig.<env> so they're re-read.
+
+# --- Arduino as a component (required) ---
+CONFIG_AUTOSTART_ARDUINO=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_ARDUINO_RUN_CORE1=y
+CONFIG_ARDUINO_EVENT_RUN_CORE1=y
+CONFIG_ARDUINO_LOOP_STACK_SIZE=8192
+
+# --- Chip, flash and partitions (ESP32-WROOM-32, 4 MB, no PSRAM) ---
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_40M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+# CONFIG_SPIRAM is not set
+# CONFIG_BT_ENABLED is not set
+# CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH is not set
+
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_BOOTLOADER_LOG_LEVEL_ERROR=y
+CONFIG_LOG_DEFAULT_LEVEL_ERROR=y
+
+# --- TLS: the point of this build ---
+# Arduino's prebuilt mbedTLS keeps two 16 KB record buffers per connection for
+# its whole life (~42 KB). Dynamic buffers allocate them per record and free
+# them between records, and drop handshake-only data afterwards (~22 KB during
+# a handshake per ESP-IDF's measurements, much less while idle).
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CA_CERT=y
+# CONFIG_MBEDTLS_SSL_PROTO_DTLS is not set
+# Arduino's ssl_client.cpp compiles to nothing without PSK support.
+CONFIG_MBEDTLS_PSK_MODES=y
+CONFIG_MBEDTLS_KEY_EXCHANGE_PSK=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+
+# --- Networking, as in the prebuilt libraries ---
+CONFIG_LWIP_MAX_SOCKETS=16
+CONFIG_LWIP_SO_RCVBUF=y
+CONFIG_LWIP_TCP_MSS=1436
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=5744
+CONFIG_LWIP_TCP_WND_DEFAULT=5760
+CONFIG_LWIP_DNS_SUPPORT_MDNS_QUERIES=y
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=32
+
+# --- Storage ---
+CONFIG_FATFS_LFN_STACK=y
+CONFIG_FATFS_MAX_LFN=255

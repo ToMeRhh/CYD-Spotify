@@ -1,6 +1,7 @@
 #include "https_client.h"
 
 #include <WiFi.h>
+#include <lwip/sockets.h>
 
 #include "mem_report.h"
 
@@ -11,6 +12,21 @@ extern const uint8_t x509_crt_bundle_end[] asm("_binary_x509_crt_bundle_end");
 static constexpr uint32_t TIMEOUT_MS = 10000;
 static constexpr uint32_t REUSED_GET_TIMEOUT_MS = 5000;
 static constexpr uint32_t IDLE_REUSE_MS = 45000;
+
+// True once the server has closed (or reset) the TCP connection and every byte
+// it sent has been read off the socket. Asked of the socket itself because TLS
+// can hide it: with ESP-IDF's dynamic buffers, mbedTLS reports a closed
+// connection as "no data yet", so connected() stays true and a request sent into
+// it would only fail at the timeout.
+static bool socket_closed(NetworkClient* c) {
+  int fd = c->fd();
+  if (fd < 0) return true;
+  uint8_t b;
+  int r = lwip_recv(fd, &b, 1, MSG_PEEK | MSG_DONTWAIT);
+  if (r > 0) return false;
+  if (r == 0) return true;
+  return errno != EAGAIN && errno != EWOULDBLOCK;
+}
 
 // ---------------------------------------------------------------------------
 // BodyStream
@@ -37,7 +53,7 @@ void BodyStream::begin(NetworkClient* c, int32_t content_length, bool chunked, u
 int BodyStream::raw_read_byte() {
   uint32_t deadline = millis() + timeout_ms_;
   while (!c_->available()) {
-    if (!c_->connected() || (int32_t)(millis() - deadline) > 0) return -1;
+    if (!c_->connected() || socket_closed(c_) || (int32_t)(millis() - deadline) > 0) return -1;
     delay(1);
   }
   return c_->read();
@@ -98,7 +114,7 @@ bool BodyStream::fill() {
       n = c_->read(buf_, min((size_t)avail, want));
       if (n > 0) break;
     }
-    if (!c_->connected() && c_->available() <= 0) {
+    if ((!c_->connected() || socket_closed(c_)) && c_->available() <= 0) {
       // A closed connection is only a normal end for bodies without a length.
       if (remaining_ < 0 && !chunked_) {
         done_ = true;
@@ -255,7 +271,7 @@ bool HttpsClient::read_line(String& out, uint32_t deadline) {
   out = "";
   for (;;) {
     while (!sock_->available()) {
-      if (!sock_->connected() || (int32_t)(millis() - deadline) > 0) return false;
+      if (!sock_->connected() || socket_closed(sock_) || (int32_t)(millis() - deadline) > 0) return false;
       delay(1);
     }
     int ch = sock_->read();
@@ -302,9 +318,13 @@ int HttpsClient::request_impl(const char* method, const String& path, const Stri
 
   last_error_ = "";
   for (int attempt = 0; attempt < 2; ++attempt) {
+    // Anything waiting on an idle connection is a leftover or the server's
+    // goodbye (reading a TLS close_notify closes the client); then check the
+    // socket for a plain close.
+    while (sock_->connected() && sock_->available()) sock_->read();
+    if (sock_->connected() && socket_closed(sock_)) sock_->stop();
     bool reused = sock_->connected();
     if (!ensure_connected()) return -1;
-    while (sock_->available()) sock_->read();
 
     String req;
     req.reserve(256 + headers.length());

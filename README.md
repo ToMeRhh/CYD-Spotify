@@ -62,6 +62,9 @@ pio run -e cyd -t upload      # classic CYD (ILI9341)
 # pio run -e cyd2usb -t upload  # 2-USB variant (ST7789); use this if colours look inverted
 ```
 
+The first build takes a few minutes: Arduino-ESP32 is compiled together with ESP-IDF from source
+(see *Why ESP-IDF* below). Later builds only recompile what changed.
+
 On first boot the screen asks you to **tap four arrows** to calibrate touch.
 
 ## 3. Connect to Wi-Fi
@@ -191,6 +194,13 @@ core 0  net task ── Wi-Fi / mDNS / web portal ── Spotify Web API (TLS ke
   Album art is fetched from Spotify's image CDN over plain HTTP and decoded as it arrives, into one buffer
   reserved for the first cover and then kept: a second TLS session would cost ~40 KB of the ~100 KB this chip has free, and a
   5 s handshake per cover. The images are public; your Spotify token never goes over plain HTTP.
+- **Why ESP-IDF.** The firmware is Arduino code, but it is built as an ESP-IDF project with Arduino-ESP32
+  as a component (`framework = arduino, espidf`), configured by `sdkconfig.defaults`. Arduino's prebuilt
+  libraries keep two 16 KB mbedTLS record buffers for the life of every TLS connection (~42 KB), and this
+  board has no PSRAM. Building from source turns on mbedTLS dynamic buffers, which size them per record and
+  free them between records (~22 KB per handshake per ESP-IDF's measurements, much less while idle).
+  It also leaves out Bluetooth and PSRAM support. To change a setting, edit `sdkconfig.defaults` and delete
+  `sdkconfig.cyd*` so the next build re-reads it.
 - `src/spotify.*`: PKCE auth, token refresh (rotating refresh tokens are saved), player and library calls.
   It uses the post-February-2026 endpoints (`/me/library`, `/playlists/{id}/items` and so on).
 - `src/net.cpp`: polling every 2 s (8 s when dimmed, and early at the end of a track), optimistic UI updates,
