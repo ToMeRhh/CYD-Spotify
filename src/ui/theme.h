@@ -4,7 +4,10 @@
 LV_FONT_DECLARE(font_text_12)
 LV_FONT_DECLARE(font_text_14)
 LV_FONT_DECLARE(font_text_14b)
+LV_FONT_DECLARE(font_text_17b)
 LV_FONT_DECLARE(font_text_20b)
+LV_FONT_DECLARE(font_text_24b)
+LV_FONT_DECLARE(font_text_28b)
 LV_FONT_DECLARE(font_icons_18)
 LV_FONT_DECLARE(font_icons_24)
 LV_FONT_DECLARE(font_icons_32)
@@ -48,3 +51,4 @@ LV_FONT_DECLARE(font_icons_32)
 #define ICON_GRAPHIC_EQ      "\xEE\x86\xB8"
 #define ICON_CAST            "\xEE\x8C\x87"
 #define ICON_QUEUE_MUSIC     "\xEE\x80\xBD"
+#define ICON_MORE_HORIZ      "\xEE\x97\x93"
