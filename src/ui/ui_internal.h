@@ -27,6 +27,12 @@ lv_obj_t* now_create();
 void now_update_playback(const PlaybackState& pb);
 void now_update_art(uint16_t* pixels, uint32_t color, bool clear);
 void now_tick();
+// The Now Playing widgets, for the native renderer's layout checks (tools/sim).
+struct NowWidgets {
+  lv_obj_t *art, *title, *suffix, *artist, *time, *seek, *seek_hit;
+  lv_obj_t *like, *prev, *play, *next, *menu;
+};
+NowWidgets now_widgets();
 
 lv_obj_t* lib_create();
 void lib_on_show();

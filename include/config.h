@@ -49,7 +49,7 @@
 #define BRIGHTNESS_ON      255
 #define BRIGHTNESS_DIM     18
 
-#define ART_SIZE           150    // album art edge length in pixels
+#define ART_SIZE           160    // album art edge length in pixels
 
 #define PHOTO_MAX_BYTES    (120 * 1024)  // per uploaded photo (the web page makes ~30-60 KB)
 #define PHOTO_MAX_COUNT    200

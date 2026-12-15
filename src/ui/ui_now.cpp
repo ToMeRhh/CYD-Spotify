@@ -1,5 +1,7 @@
-// Now Playing: album art, track info, transport controls, seek bar and a
-// bottom bar with shuffle / repeat / like / devices / library.
+// Now Playing (layout A, sized for the 2.8" panel): album art with the track
+// info beside it, a full-width seek bar, and a bottom row with like, centred
+// prev / play / next, and a menu button.
+#include "title_fit.h"
 #include "ui_internal.h"
 
 namespace {
@@ -7,21 +9,18 @@ namespace {
 lv_obj_t* scr;
 lv_obj_t* art_img;
 lv_obj_t* art_placeholder;
-lv_obj_t* dev_icon;
-lv_obj_t* dev_label;
 lv_obj_t* title;
+lv_obj_t* suffix;
 lv_obj_t* artist;
+lv_obj_t* t_time;
 lv_obj_t* btn_play;
 lv_obj_t* play_icon;
 lv_obj_t* btn_prev;
 lv_obj_t* btn_next;
 lv_obj_t* seek;
-lv_obj_t* t_elapsed;
-lv_obj_t* t_remaining;
-lv_obj_t* btn_shuffle;
-lv_obj_t* btn_repeat;
+lv_obj_t* seek_hit;  // the seek bar's touch area, mostly above the bar
 lv_obj_t* btn_like;
-lv_obj_t* btn_devices;
+lv_obj_t* btn_menu;
 
 lv_image_dsc_t art_dsc[2];
 int art_slot = 0;
@@ -30,6 +29,11 @@ uint16_t* art_pixels = nullptr;  // owned; shown by art_img
 PlaybackState pb;
 bool seeking = false;
 bool has_pb = false;
+char shown_title[sizeof(PlaybackState::title)] = "\x01";  // the full title the column was laid out for
+
+// Right column geometry (see the design doc)
+const int COL_X = 180, COL_W = 132, COL_TOP = 8, TIME_Y = 150;
+const int SUFFIX_H = 16, ARTIST_H = 19, GAP = 4;
 
 lv_color_t tint_from = COL_BG, tint_to = COL_BG;
 const lv_color_t TINT_IDLE = lv_color_hex(0x232329);
@@ -76,6 +80,73 @@ void set_tint(lv_color_t c) {
   lv_anim_start(&a);
 }
 
+// --- title column -------------------------------------------------------------
+
+// Lays out title, suffix and artist for `full` (a whole Spotify title or a placeholder).
+void layout_column(const char* full, const char* artist_text) {
+  TitleParts tp;
+  title_split(full, &tp);
+  const bool has_suffix = tp.suffix[0] != 0;
+  const int avail = TIME_Y - GAP - COL_TOP - (has_suffix ? SUFFIX_H + 2 : 0) - ARTIST_H - GAP;
+
+  lv_label_set_text(title, tp.main);
+  int i = title_pick_font(tp.main, TITLE_FONTS, 5, COL_W, avail, 0);
+  if (i >= 0) {
+    lv_obj_set_style_text_font(title, TITLE_FONTS[i], 0);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_height(title, LV_SIZE_CONTENT);
+  } else {
+    // Last resort: smallest size, as many lines as fit, "..." at the end.
+    // (LVGL's scroll modes never wrap, so a wrapped title can't scroll.)
+    lv_obj_set_style_text_font(title, TITLE_FONTS[4], 0);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(title, avail);
+  }
+  lv_obj_update_layout(title);
+  int y = COL_TOP + lv_obj_get_height(title) + GAP;
+
+  lv_obj_set_hidden(suffix, !has_suffix);
+  if (has_suffix) {
+    lv_label_set_text(suffix, tp.suffix);
+    lv_obj_set_y(suffix, y);
+    y += SUFFIX_H + 2;
+  }
+  lv_label_set_text(artist, artist_text);
+  lv_obj_set_y(artist, y);
+}
+
+// --- seek ---------------------------------------------------------------------
+
+void seek_input(lv_event_code_t code) {
+  bool release = code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST;
+  if (release) lv_obj_remove_state(seek, LV_STATE_PRESSED);
+  if (!pb.has_item || !pb.duration_ms) {
+    if (release) seeking = false;  // the track may have ended mid-drag
+    return;
+  }
+  if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
+    lv_point_t p;
+    lv_indev_get_point(lv_indev_active(), &p);
+    int32_t x = p.x - lv_obj_get_x(seek);
+    int32_t w = lv_obj_get_width(seek);
+    int32_t v = x <= 0 ? 0 : x >= w ? 1000 : x * 1000 / w;
+    lv_slider_set_value(seek, v, LV_ANIM_OFF);
+    lv_obj_add_state(seek, LV_STATE_PRESSED);
+    seeking = true;
+    char buf[16];
+    fmt_time(buf, sizeof buf, (uint64_t)pb.duration_ms * v / 1000, false);
+    lv_label_set_text(t_time, buf);
+  } else if (release) {
+    seeking = false;
+    uint32_t ms = (uint64_t)pb.duration_ms * lv_slider_get_value(seek) / 1000;
+    pb.progress_ms = ms;
+    pb.stamp_ms = lv_tick_get();
+    net_send(Cmd::Seek, (int32_t)ms);
+  }
+}
+
+void on_seek(lv_event_t* e) { seek_input(lv_event_get_code(e)); }
+
 // --- events ------------------------------------------------------------------
 
 void on_play(lv_event_t*) {
@@ -86,43 +157,17 @@ void on_play(lv_event_t*) {
 }
 void on_prev(lv_event_t*) { net_send(Cmd::Previous); }
 void on_next(lv_event_t*) { net_send(Cmd::Next); }
-void on_shuffle(lv_event_t*) { net_send(Cmd::ToggleShuffle); }
-void on_repeat(lv_event_t*) { net_send(Cmd::CycleRepeat); }
 void on_like(lv_event_t*) {
   if (!pb.has_item || pb.is_episode) return;
   set_icon(btn_like, pb.liked ? ICON_FAVORITE_BORDER : ICON_FAVORITE, pb.liked ? COL_TEXT2 : COL_ACCENT);
   pb.liked = !pb.liked;
   net_send(Cmd::ToggleLike);
 }
-void on_devices(lv_event_t*) { ui_go(Screen::Devices); }
-void on_library(lv_event_t*) { ui_go(Screen::Library); }
+void on_menu(lv_event_t*) {}
 
-void on_seek(lv_event_t* e) {
-  lv_event_code_t code = lv_event_get_code(e);
-  bool release = code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST;
-  if (!pb.has_item || !pb.duration_ms) {
-    if (release) seeking = false;  // the track may have ended mid-drag
-    return;
-  }
-  int32_t v = lv_slider_get_value(seek);
-  uint32_t ms = (uint64_t)pb.duration_ms * v / 1000;
-  if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
-    seeking = true;
-    char buf[16];
-    fmt_time(buf, sizeof buf, ms, false);
-    lv_label_set_text(t_elapsed, buf);
-  } else if (release) {
-    seeking = false;
-    pb.progress_ms = ms;
-    pb.stamp_ms = lv_tick_get();
-    net_send(Cmd::Seek, (int32_t)ms);
-  }
-}
-
-lv_obj_t* bar_button(const char* icon, int cx, lv_event_cb_t cb) {
-  lv_obj_t* b = ui_icon_button(scr, icon, &font_icons_24, 40, cb);
-  lv_obj_set_pos(b, cx - 20, 198);
-  lv_obj_set_style_text_color(lv_obj_get_child(b, 0), COL_TEXT2, 0);
+lv_obj_t* row_button(const char* icon, const lv_font_t* font, int size, int cx, lv_event_cb_t cb) {
+  lv_obj_t* b = ui_icon_button(scr, icon, font, size, cb);
+  lv_obj_set_pos(b, cx - size / 2, 210 - size / 2);
   return b;
 }
 
@@ -142,8 +187,8 @@ lv_obj_t* now_create() {
   art_placeholder = lv_obj_create(scr);
   ui_reset_style(art_placeholder);
   lv_obj_set_size(art_placeholder, ART_SIZE, ART_SIZE);
-  lv_obj_set_pos(art_placeholder, 12, 14);
-  lv_obj_set_style_radius(art_placeholder, 12, 0);
+  lv_obj_set_pos(art_placeholder, 8, 8);
+  lv_obj_set_style_radius(art_placeholder, 10, 0);
   lv_obj_set_style_bg_color(art_placeholder, COL_SURFACE2, 0);
   lv_obj_set_style_bg_opa(art_placeholder, LV_OPA_COVER, 0);
   lv_obj_t* note = ui_label(art_placeholder, &font_icons_32, COL_TEXT3, ICON_MUSIC_NOTE);
@@ -151,52 +196,37 @@ lv_obj_t* now_create() {
 
   art_img = lv_image_create(scr);
   lv_obj_set_size(art_img, ART_SIZE, ART_SIZE);
-  lv_obj_set_pos(art_img, 12, 14);
-  lv_obj_set_style_radius(art_img, 12, 0);
+  lv_obj_set_pos(art_img, 8, 8);
+  lv_obj_set_style_radius(art_img, 10, 0);
   lv_obj_set_style_clip_corner(art_img, true, 0);
   lv_obj_set_hidden(art_img, true);
 
-  // Right column: device, title, artist, transport
-  const int col_x = 176, col_w = 134;
-  dev_icon = ui_label(scr, &font_icons_18, COL_ACCENT, ICON_SPEAKER);
-  lv_obj_set_pos(dev_icon, col_x, 13);
-  dev_label = ui_label(scr, &font_text_12, COL_TEXT2, "");
-  lv_label_set_long_mode(dev_label, LV_LABEL_LONG_DOT);
-  lv_obj_set_size(dev_label, col_w - 22, 16);
-  lv_obj_set_pos(dev_label, col_x + 22, 14);
+  // Right column: title, suffix, artist, time
+  title = ui_label(scr, TITLE_FONTS[0], COL_TEXT, "");
+  lv_obj_set_width(title, COL_W);
+  lv_obj_set_pos(title, COL_X, COL_TOP);
 
-  title = ui_label(scr, &font_text_20b, COL_TEXT, "Nothing playing");
-  lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-  lv_obj_set_width(title, col_w);
-  lv_obj_set_style_max_height(title, 50, 0);
-  lv_obj_set_style_text_line_space(title, -1, 0);
-  lv_obj_set_pos(title, col_x, 36);
+  suffix = ui_label(scr, &font_text_12, COL_TEXT3, "");
+  lv_label_set_long_mode(suffix, LV_LABEL_LONG_MODE_DOTS);
+  lv_obj_set_size(suffix, COL_W, SUFFIX_H);
+  lv_obj_set_x(suffix, COL_X);
 
-  artist = ui_label(scr, &font_text_14, COL_TEXT2, "Pick something from your library");
-  lv_label_set_long_mode(artist, LV_LABEL_LONG_DOT);
-  lv_obj_set_size(artist, col_w, 19);  // one line; the title may take two
+  artist = ui_label(scr, &font_text_14, COL_TEXT2, "");
+  lv_label_set_long_mode(artist, LV_LABEL_LONG_MODE_DOTS);
+  lv_obj_set_size(artist, COL_W, ARTIST_H);
+  lv_obj_set_x(artist, COL_X);
 
-  const int cx = col_x + col_w / 2, cy = 140;
-  btn_prev = ui_icon_button(scr, ICON_SKIP_PREVIOUS, &font_icons_32, 44, on_prev);
-  lv_obj_set_pos(btn_prev, cx - 50 - 22, cy - 22);
-  btn_next = ui_icon_button(scr, ICON_SKIP_NEXT, &font_icons_32, 44, on_next);
-  lv_obj_set_pos(btn_next, cx + 50 - 22, cy - 22);
+  t_time = ui_label(scr, &font_text_12, COL_TEXT2, "");
+  lv_obj_set_pos(t_time, COL_X, TIME_Y);
 
-  btn_play = ui_icon_button(scr, ICON_PLAY, &font_icons_32, 52, on_play);
-  lv_obj_set_pos(btn_play, cx - 26, cy - 26);
-  lv_obj_set_style_bg_color(btn_play, lv_color_white(), 0);
-  lv_obj_set_style_bg_opa(btn_play, LV_OPA_COVER, 0);
-  lv_obj_set_style_bg_color(btn_play, lv_color_hex(0xD8D8DC), LV_STATE_PRESSED);
-  lv_obj_set_style_bg_opa(btn_play, LV_OPA_COVER, LV_STATE_PRESSED);
-  play_icon = lv_obj_get_child(btn_play, 0);
-  lv_obj_set_style_text_color(play_icon, lv_color_hex(0x0E0E10), 0);
+  layout_column("Nothing playing", "Pick something from your library");
 
-  // Seek bar
+  // Seek bar: drawn as a thin line; touches come through seek_hit.
   seek = lv_slider_create(scr);
-  lv_obj_set_size(seek, 296, 4);
-  lv_obj_set_pos(seek, 12, 174);
+  lv_obj_set_size(seek, 304, 4);
+  lv_obj_set_pos(seek, 8, 172);
   lv_slider_set_range(seek, 0, 1000);
-  lv_obj_set_ext_click_area(seek, 14);
+  lv_obj_remove_flag(seek, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_style_bg_color(seek, lv_color_white(), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(seek, LV_OPA_20, LV_PART_MAIN);
   lv_obj_set_style_radius(seek, 2, LV_PART_MAIN);
@@ -210,22 +240,34 @@ lv_obj_t* now_create() {
   lv_obj_set_style_pad_all(seek, 5, SEL(LV_PART_KNOB, LV_STATE_PRESSED));
   lv_obj_set_style_shadow_width(seek, 0, LV_PART_KNOB);
   lv_obj_set_style_outline_width(seek, 0, SEL(LV_PART_MAIN, LV_STATE_FOCUS_KEY));
-  lv_obj_add_event_cb(seek, on_seek, LV_EVENT_PRESSED, nullptr);
-  lv_obj_add_event_cb(seek, on_seek, LV_EVENT_PRESSING, nullptr);
-  lv_obj_add_event_cb(seek, on_seek, LV_EVENT_RELEASED, nullptr);
-  lv_obj_add_event_cb(seek, on_seek, LV_EVENT_PRESS_LOST, nullptr);
 
-  t_elapsed = ui_label(scr, &font_text_12, COL_TEXT2, "0:00");
-  lv_obj_set_pos(t_elapsed, 12, 182);
-  t_remaining = ui_label(scr, &font_text_12, COL_TEXT2, "");
-  lv_obj_align(t_remaining, LV_ALIGN_TOP_RIGHT, -12, 182);
+  // Touch area y 158..182: mostly above the bar, so it stays clear of the
+  // bottom row (created after it, so the buttons win where they overlap).
+  seek_hit = lv_obj_create(scr);
+  ui_reset_style(seek_hit);
+  lv_obj_set_size(seek_hit, SCREEN_W, 24);
+  lv_obj_set_pos(seek_hit, 0, 158);
+  lv_obj_set_clickable(seek_hit, true);
+  lv_obj_set_scrollable(seek_hit, false);
+  lv_obj_add_event_cb(seek_hit, on_seek, LV_EVENT_PRESSED, nullptr);
+  lv_obj_add_event_cb(seek_hit, on_seek, LV_EVENT_PRESSING, nullptr);
+  lv_obj_add_event_cb(seek_hit, on_seek, LV_EVENT_RELEASED, nullptr);
+  lv_obj_add_event_cb(seek_hit, on_seek, LV_EVENT_PRESS_LOST, nullptr);
 
-  // Bottom bar
-  btn_shuffle = bar_button(ICON_SHUFFLE, 36, on_shuffle);
-  btn_repeat = bar_button(ICON_REPEAT, 98, on_repeat);
-  btn_like = bar_button(ICON_FAVORITE_BORDER, 160, on_like);
-  btn_devices = bar_button(ICON_DEVICES, 222, on_devices);
-  bar_button(ICON_LIBRARY, 284, on_library);
+  // Bottom row: like | prev play next | menu
+  btn_like = row_button(ICON_FAVORITE_BORDER, &font_icons_24, 48, 32, on_like);
+  lv_obj_set_style_text_color(lv_obj_get_child(btn_like, 0), COL_TEXT2, 0);
+  btn_prev = row_button(ICON_SKIP_PREVIOUS, &font_icons_32, 52, 104, on_prev);
+  btn_play = row_button(ICON_PLAY, &font_icons_32, 56, 160, on_play);
+  lv_obj_set_style_bg_color(btn_play, lv_color_white(), 0);
+  lv_obj_set_style_bg_opa(btn_play, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(btn_play, lv_color_hex(0xD8D8DC), LV_STATE_PRESSED);
+  lv_obj_set_style_bg_opa(btn_play, LV_OPA_COVER, LV_STATE_PRESSED);
+  play_icon = lv_obj_get_child(btn_play, 0);
+  lv_obj_set_style_text_color(play_icon, lv_color_hex(0x0E0E10), 0);
+  btn_next = row_button(ICON_SKIP_NEXT, &font_icons_32, 52, 216, on_next);
+  btn_menu = row_button(ICON_MORE_HORIZ, &font_icons_24, 48, 288, on_menu);
+  lv_obj_set_style_text_color(lv_obj_get_child(btn_menu, 0), COL_TEXT2, 0);
 
   for (int i = 0; i < 2; ++i) {
     memset(&art_dsc[i], 0, sizeof(lv_image_dsc_t));
@@ -243,42 +285,25 @@ void now_update_playback(const PlaybackState& n) {
   pb = n;
   has_pb = true;
 
-  // Device line
-  if (pb.has_device) {
-    lv_label_set_text(dev_label, pb.device.name);
-    lv_obj_set_hidden(dev_icon, false);
+  // Re-fit the column only when the title changes (the font search measures text).
+  const char* full = pb.has_item ? pb.title : "Nothing playing";
+  if (strcmp(full, shown_title) || !pb.has_item) {
+    SCOPY(shown_title, full);
+    layout_column(full, pb.has_item ? pb.artist : "Pick something from your library");
   } else {
-    lv_label_set_text(dev_label, "No active device");
-    lv_obj_set_hidden(dev_icon, true);
-  }
-  lv_obj_set_x(dev_label, pb.has_device ? 176 + 22 : 176);
-
-  // Title & artist
-  if (pb.has_item) {
-    lv_label_set_text(title, pb.title);
     lv_label_set_text(artist, pb.artist);
-  } else {
-    lv_label_set_text(title, "Nothing playing");
-    lv_label_set_text(artist, "Pick something from your library");
   }
-  lv_obj_update_layout(title);
-  lv_obj_set_pos(artist, 176, 36 + lv_obj_get_height(title) + 4);
 
   set_icon(btn_play, pb.playing ? ICON_PAUSE : ICON_PLAY, lv_color_hex(0x0E0E10));
   lv_obj_set_style_opa(btn_prev, pb.has_item ? LV_OPA_COVER : LV_OPA_40, 0);
   lv_obj_set_style_opa(btn_next, pb.has_item ? LV_OPA_COVER : LV_OPA_40, 0);
 
-  set_icon(btn_shuffle, ICON_SHUFFLE, pb.shuffle ? COL_ACCENT : COL_TEXT2);
-  set_icon(btn_repeat, pb.repeat == RepeatMode::Track ? ICON_REPEAT_ONE : ICON_REPEAT,
-           pb.repeat == RepeatMode::Off ? COL_TEXT2 : COL_ACCENT);
   bool can_like = pb.has_item && !pb.is_episode;
   set_icon(btn_like, pb.liked ? ICON_FAVORITE : ICON_FAVORITE_BORDER, pb.liked ? COL_ACCENT : COL_TEXT2);
   lv_obj_set_style_opa(btn_like, can_like ? LV_OPA_COVER : LV_OPA_40, 0);
-  set_icon(btn_devices, ICON_DEVICES, pb.has_device ? COL_ACCENT : COL_TEXT2);
 
   if (!pb.has_item) {
-    lv_label_set_text(t_elapsed, "");
-    lv_label_set_text(t_remaining, "");
+    lv_label_set_text(t_time, "");
     lv_slider_set_value(seek, 0, LV_ANIM_OFF);
   }
   now_tick();
@@ -305,14 +330,17 @@ void now_update_art(uint16_t* pixels, uint32_t color, bool clear) {
 void now_tick() {
   if (!has_pb || !pb.has_item || seeking) return;
   uint32_t p = current_progress();
-  char a[16], b[16];
+  char a[16], b[16], line[40];
   fmt_time(a, sizeof a, p, false);
   fmt_time(b, sizeof b, pb.duration_ms > p ? pb.duration_ms - p : 0, true);
-  lv_label_set_text(t_elapsed, a);
-  lv_label_set_text(t_remaining, b);
-  lv_obj_align(t_remaining, LV_ALIGN_TOP_RIGHT, -12, 182);
+  snprintf(line, sizeof line, "%s \xC2\xB7 %s", a, b);  // "1:23 · -2:22"
+  lv_label_set_text(t_time, line);
   int32_t v = pb.duration_ms ? (int32_t)((uint64_t)p * 1000 / pb.duration_ms) : 0;
   if (lv_slider_get_value(seek) != v) lv_slider_set_value(seek, v, LV_ANIM_OFF);
+}
+
+NowWidgets now_widgets() {
+  return {art_img, title, suffix, artist, t_time, seek, seek_hit, btn_like, btn_prev, btn_play, btn_next, btn_menu};
 }
 
 bool ui_now_playing() { return has_pb && pb.has_item && pb.playing; }
