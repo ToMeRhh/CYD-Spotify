@@ -11,3 +11,6 @@ using std::max;
 using std::min;
 
 uint32_t millis();
+
+template <typename T, typename L, typename H>
+inline T constrain(T v, L lo, H hi) { return v < lo ? (T)lo : v > hi ? (T)hi : v; }

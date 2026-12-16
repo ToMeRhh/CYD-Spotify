@@ -41,12 +41,20 @@ compile_app() {
 }
 export -f compile_app
 rm -f "$OUT"/app/*.o
-APP_SRCS="src/fonts/*.c src/model.cpp src/ui/ui.cpp src/ui/ui_now.cpp src/ui/ui_settings.cpp tools/sim/sim.cpp tools/sim/sim_stubs.cpp"
+APP_SRCS="src/fonts/*.c src/model.cpp src/ui/ui.cpp src/ui/ui_now.cpp src/ui/ui_settings.cpp \
+  src/ui/ui_library.cpp src/ui/ui_devices.cpp src/ui/ui_setup.cpp \
+  tools/sim/sim.cpp tools/sim/sim_stubs.cpp tools/sim/sim_screens_stub.cpp"
 [ -f src/ui/title_fit.cpp ] && APP_SRCS="$APP_SRCS src/ui/title_fit.cpp"
 ls $APP_SRCS | xargs -P "$JOBS" -I{} bash -c 'compile_app "$1"' _ {}
 APP_OBJS=$(ls "$OUT"/app/*.o)
 
-g++ $FLAGS -std=gnu++17 -Wall tools/sim/render.cpp $APP_OBJS $LVGL_OBJS -lm -o "$OUT/render"
+# render and the tests check Now Playing and Settings with empty stand-ins for
+# the other screens; shots builds every screen for the README images.
+STUB_OBJ="$OUT/app/tools_sim_sim_screens_stub.cpp.o"
+COMMON_OBJS=$(ls "$OUT"/app/*.o | grep -v -e sim_screens_stub -e ui_library -e ui_devices -e ui_setup)
+SCREEN_OBJS=$(ls "$OUT"/app/*.o | grep -e ui_library -e ui_devices -e ui_setup)
+g++ $FLAGS -std=gnu++17 -Wall tools/sim/render.cpp $COMMON_OBJS $STUB_OBJ $LVGL_OBJS -lm -o "$OUT/render"
 if [ -f tools/sim/test_title_fit.cpp ]; then
-  g++ $FLAGS -std=gnu++17 -Wall tools/sim/test_title_fit.cpp $APP_OBJS $LVGL_OBJS -lm -o "$OUT/title_fit_test"
+  g++ $FLAGS -std=gnu++17 -Wall tools/sim/test_title_fit.cpp $COMMON_OBJS $STUB_OBJ $LVGL_OBJS -lm -o "$OUT/title_fit_test"
 fi
+g++ $FLAGS -std=gnu++17 -Wall tools/sim/shots.cpp $COMMON_OBJS $SCREEN_OBJS $LVGL_OBJS -lm -o "$OUT/shots"

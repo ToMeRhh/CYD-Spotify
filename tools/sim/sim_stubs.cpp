@@ -1,5 +1,5 @@
-// Stand-ins for the firmware parts the sim doesn't build: the network task and
-// the other screens (each an empty screen). See tools/sim/render.cpp.
+// Stand-ins for the firmware parts the sim doesn't build: the network task,
+// the display and settings. See tools/sim/render.cpp.
 #include "sim.h"
 
 #include "display.h"
@@ -24,14 +24,3 @@ void display_set_flipped(bool f) { sim_flipped = f; }
 bool display_flipped() { return sim_flipped; }
 void net_set_web_enabled(bool on) { sim_web_on = on; }
 bool net_web_enabled() { return sim_web_on; }
-
-lv_obj_t* setup_create() { return lv_obj_create(nullptr); }
-void setup_update() {}
-lv_obj_t* lib_create() { return lv_obj_create(nullptr); }
-void lib_on_show() {}
-void lib_on_hide() {}
-void lib_update(int) {}
-lv_obj_t* dev_create() { return lv_obj_create(nullptr); }
-void dev_on_show() {}
-void dev_update() {}
-void dev_update_volume(const PlaybackState&) {}
