@@ -216,6 +216,23 @@ void menu_checks() {
   sim_advance(20);
   if (!sheet_closed()) sim_fail("menu_reset_on_return", "ui_repaint should close the sheet");
 
+  // menu_settings: the gear sits in the bottom-right corner and opens Settings
+  open_menu();
+  check_button("menu_settings", "gear", w.sheet_settings, 294, 214, 36);
+  if (box(w.sheet_device).x2 >= box(w.sheet_settings).x1)
+    sim_fail("menu_settings", "device line runs under the gear");
+  tap_center(w.sheet_settings);
+  sim_advance(300);
+  if (ui_current() != Screen::Settings) sim_fail("menu_settings", "gear should open the Settings screen");
+  ui_go(Screen::Now);
+  sim_advance(300);
+  if (!sheet_closed()) sim_fail("menu_settings", "sheet should be closed after coming back from Settings");
+  open_menu();
+  sim_drag(294, 214, 294, 239);
+  sim_advance(300);
+  if (ui_current() != Screen::Now) sim_fail("menu_settings", "a drag from the gear must not open Settings");
+  now_menu_close();
+
   // menu_no_device
   PlaybackState nd = sim_pb("Yellow", "Coldplay", false);
   nd.has_device = false;
@@ -225,6 +242,55 @@ void menu_checks() {
   if (strcmp(lv_label_get_text(w.sheet_device), "No active device"))
     FAILF("menu_no_device", "device line is \"%s\"", lv_label_get_text(w.sheet_device));
   now_menu_close();
+}
+
+void settings_checks() {
+  {
+    ModelGuard g;
+    SCOPY(g_model.ip, "192.168.1.57");
+    SCOPY(g_model.ssid, "HomeNet");
+  }
+  sim_flipped = false;
+  sim_web_on = true;
+  if (ui_current() != Screen::Now) sim_fail("settings", "should start from Now Playing");
+  ui_go(Screen::Settings);
+  sim_advance(300);
+  sim_render("settings");
+  SettingsWidgets s = set_widgets();
+  if (strcmp(lv_label_get_text(s.ip), "192.168.1.57")) FAILF("settings", "IP shows \"%s\"", lv_label_get_text(s.ip));
+  if (strcmp(lv_label_get_text(s.web_sub), "On at http://192.168.1.57"))
+    FAILF("settings", "web line shows \"%s\"", lv_label_get_text(s.web_sub));
+  if (lv_obj_has_state(s.sw_flip, LV_STATE_CHECKED) || !lv_obj_has_state(s.sw_web, LV_STATE_CHECKED))
+    sim_fail("settings", "switches should show flip off, web on");
+
+  // settings_flip: a tap anywhere on the row toggles it
+  tap_center(s.row_flip);
+  if (!sim_flipped || !lv_obj_has_state(s.sw_flip, LV_STATE_CHECKED)) sim_fail("settings_flip", "tap should flip the screen");
+  tap_center(s.sw_flip);
+  if (sim_flipped) sim_fail("settings_flip", "a tap on the switch itself should flip back");
+
+  // settings_web
+  tap_center(s.row_web);
+  if (sim_web_on || strcmp(lv_label_get_text(s.web_sub), "Off")) sim_fail("settings_web", "tap should turn the web page off");
+  sim_advance(100);
+  sim_render("settings_web_off");
+  tap_center(s.row_web);
+  if (!sim_web_on) sim_fail("settings_web", "second tap should turn it back on");
+
+  // settings_reopen: the screen shows the stored values each time it opens
+  ui_go(Screen::Now);
+  sim_advance(300);
+  sim_flipped = true;
+  sim_web_on = false;
+  ui_go(Screen::Settings);
+  sim_advance(300);
+  if (!lv_obj_has_state(s.sw_flip, LV_STATE_CHECKED) || lv_obj_has_state(s.sw_web, LV_STATE_CHECKED))
+    sim_fail("settings_reopen", "switches should follow the stored values");
+  lv_obj_t* back = sim_hit(24, 24);
+  if (!back) sim_fail("settings_back", "no back button");
+  sim_tap(24, 24);
+  sim_advance(300);
+  if (ui_current() != Screen::Now) sim_fail("settings_back", "back should return to Now Playing");
 }
 
 struct Case { const char* name; const char* title; const char* artist; int font; };
@@ -271,6 +337,7 @@ int main() {
   show("paused_liked", pl, true);
 
   menu_checks();
+  settings_checks();
 
   int f = sim_failures();
   printf(f ? "render: %d check(s) failed\n" : "render: all checks passed\n", f);

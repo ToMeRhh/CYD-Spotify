@@ -5,7 +5,7 @@
 
 namespace {
 
-lv_obj_t* screens[4];
+lv_obj_t* screens[5];
 Screen current = Screen::Setup;
 
 lv_obj_t* toast_box = nullptr;
@@ -158,12 +158,14 @@ Screen ui_current() { return current; }
 void ui_go(Screen s) {
   if (s == current) return;
   lv_screen_load_anim_t anim = LV_SCR_LOAD_ANIM_FADE_IN;
-  if (current == Screen::Now && (s == Screen::Library || s == Screen::Devices)) anim = LV_SCR_LOAD_ANIM_MOVE_LEFT;
-  if ((current == Screen::Library || current == Screen::Devices) && s == Screen::Now) anim = LV_SCR_LOAD_ANIM_MOVE_RIGHT;
+  auto side = [](Screen x) { return x == Screen::Library || x == Screen::Devices || x == Screen::Settings; };
+  if (current == Screen::Now && side(s)) anim = LV_SCR_LOAD_ANIM_MOVE_LEFT;
+  if (side(current) && s == Screen::Now) anim = LV_SCR_LOAD_ANIM_MOVE_RIGHT;
   if (current == Screen::Library) lib_on_hide();
   current = s;
   if (s == Screen::Library) lib_on_show();
   if (s == Screen::Devices) dev_on_show();
+  if (s == Screen::Settings) set_on_show();
   lv_screen_load_anim(screens[(int)s], anim, 220, 0, false);
 }
 
@@ -197,6 +199,7 @@ void ui_init() {
   screens[(int)Screen::Now] = now_create();
   screens[(int)Screen::Library] = lib_create();
   screens[(int)Screen::Devices] = dev_create();
+  screens[(int)Screen::Settings] = set_create();
   lv_screen_load(screens[(int)Screen::Setup]);
   current = Screen::Setup;
 }

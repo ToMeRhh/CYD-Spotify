@@ -41,7 +41,7 @@ compile_app() {
 }
 export -f compile_app
 rm -f "$OUT"/app/*.o
-APP_SRCS="src/fonts/*.c src/model.cpp src/ui/ui.cpp src/ui/ui_now.cpp tools/sim/sim.cpp tools/sim/sim_stubs.cpp"
+APP_SRCS="src/fonts/*.c src/model.cpp src/ui/ui.cpp src/ui/ui_now.cpp src/ui/ui_settings.cpp tools/sim/sim.cpp tools/sim/sim_stubs.cpp"
 [ -f src/ui/title_fit.cpp ] && APP_SRCS="$APP_SRCS src/ui/title_fit.cpp"
 ls $APP_SRCS | xargs -P "$JOBS" -I{} bash -c 'compile_app "$1"' _ {}
 APP_OBJS=$(ls "$OUT"/app/*.o)

@@ -2,6 +2,8 @@
 // the other screens (each an empty screen). See tools/sim/render.cpp.
 #include "sim.h"
 
+#include "display.h"
+#include "net.h"
 #include "ui/ui_internal.h"
 
 Cmd sim_last_cmd = Cmd::Refresh;
@@ -15,6 +17,13 @@ void net_send(Cmd cmd, int32_t arg, const char*, int32_t) {
 }
 
 uint32_t millis() { return lv_tick_get(); }
+
+bool sim_flipped = false;
+bool sim_web_on = true;
+void display_set_flipped(bool f) { sim_flipped = f; }
+bool display_flipped() { return sim_flipped; }
+void net_set_web_enabled(bool on) { sim_web_on = on; }
+bool net_web_enabled() { return sim_web_on; }
 
 lv_obj_t* setup_create() { return lv_obj_create(nullptr); }
 void setup_update() {}

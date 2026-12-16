@@ -30,6 +30,7 @@ lv_obj_t* tile_repeat;
 lv_obj_t* tile_devices;
 lv_obj_t* tile_library;
 lv_obj_t* sheet_device;
+lv_obj_t* sheet_settings;
 int32_t drag_from = 0, drag_dy = 0;
 const int SHEET_Y = 96, SHEET_H = 144, SHEET_ANIM_MS = 200, DRAG_CLOSE_PX = 40, DRAG_SLOP_PX = 8;
 
@@ -263,6 +264,9 @@ void on_devices(lv_event_t*) {
 void on_library(lv_event_t*) {
   if (!was_drag()) ui_go(Screen::Library);
 }
+void on_settings(lv_event_t*) {
+  if (!was_drag()) ui_go(Screen::Settings);
+}
 void on_screen_change(lv_event_t*) { now_menu_close(); }
 
 lv_obj_t* menu_tile(const char* icon, const char* text, int x, lv_event_cb_t cb) {
@@ -327,8 +331,14 @@ void create_menu() {
 
   sheet_device = ui_label(sheet, &font_text_12, COL_TEXT2, "");
   lv_label_set_long_mode(sheet_device, LV_LABEL_LONG_MODE_DOTS);
-  lv_obj_set_size(sheet_device, SCREEN_W - 24, 16);
+  lv_obj_set_size(sheet_device, SCREEN_W - 24 - 40, 16);
   lv_obj_set_pos(sheet_device, 12, 206 - SHEET_Y);
+
+  // Settings: a gear in the bottom-right corner, on the device line.
+  sheet_settings = ui_icon_button(sheet, ICON_SETTINGS, &font_icons_24, 36, on_settings);
+  lv_obj_set_pos(sheet_settings, SCREEN_W - 8 - 36, 214 - 18 - SHEET_Y);
+  lv_obj_set_style_text_color(lv_obj_get_child(sheet_settings, 0), COL_TEXT2, 0);
+  lv_obj_add_flag(sheet_settings, LV_OBJ_FLAG_EVENT_BUBBLE);  // a drag from it still moves the sheet
 
   lv_obj_add_event_cb(scr, on_screen_change, LV_EVENT_SCREEN_UNLOADED, nullptr);
   // Also on the way back in: an interrupted screen change never sends UNLOADED.
@@ -514,7 +524,7 @@ void now_tick() {
 
 NowWidgets now_widgets() {
   return {art_img, title, suffix, artist, t_time, seek, seek_hit, btn_like, btn_prev, btn_play, btn_next, btn_menu,
-          overlay, sheet, tile_shuffle, tile_repeat, tile_devices, tile_library, sheet_device};
+          overlay, sheet, tile_shuffle, tile_repeat, tile_devices, tile_library, sheet_device, sheet_settings};
 }
 
 void now_menu_close() {

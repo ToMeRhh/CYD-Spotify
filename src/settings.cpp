@@ -27,11 +27,13 @@ void settings_load() {
   g_settings.last_device_id = prefs.getString("last_dev", "");
   g_settings.tz = prefs.getString("tz", "UTC0");
   g_settings.saver_enabled = prefs.getBool("saver_on", true);
-  g_settings.saver_delay_s = prefs.getUShort("saver_delay", 180);
+  g_settings.saver_delay_s = settings_snap_saver_delay(prefs.getUShort("saver_delay", 30));
   g_settings.photo_secs = prefs.getUShort("photo_secs", 20);
   g_settings.quiet_enabled = prefs.getBool("quiet_on", false);
   g_settings.quiet_start = prefs.getUShort("quiet_from", 23 * 60);
   g_settings.quiet_end = prefs.getUShort("quiet_to", 7 * 60);
+  g_settings.flip_screen = prefs.getBool("flip", false);
+  g_settings.web_enabled = prefs.getBool("web_on", true);
   prefs.end();
   if (g_settings.tz.isEmpty()) g_settings.tz = "UTC0";
   if (g_settings.redirect_uri.isEmpty()) g_settings.redirect_uri = DEFAULT_REDIRECT_URI;
@@ -70,7 +72,7 @@ void settings_save_last_device(const String& id) {
 void settings_save_display(bool saver_enabled, uint16_t saver_delay_s, uint16_t photo_secs, bool quiet_enabled,
                            uint16_t quiet_start, uint16_t quiet_end, const String& tz) {
   g_settings.saver_enabled = saver_enabled;
-  g_settings.saver_delay_s = constrain(saver_delay_s, 30, 3600);
+  g_settings.saver_delay_s = settings_snap_saver_delay(saver_delay_s);
   g_settings.photo_secs = constrain(photo_secs, 3, 3600);
   g_settings.quiet_enabled = quiet_enabled;
   g_settings.quiet_start = quiet_start % (24 * 60);
@@ -85,6 +87,31 @@ void settings_save_display(bool saver_enabled, uint16_t saver_delay_s, uint16_t 
   prefs.putUShort("quiet_to", g_settings.quiet_end);
   prefs.putString("tz", g_settings.tz);
   prefs.end();
+}
+
+uint16_t settings_snap_saver_delay(uint32_t s) {
+  uint16_t best = SAVER_DELAYS[0];
+  for (uint16_t d : SAVER_DELAYS)
+    if ((d > s ? d - s : s - d) < (best > s ? best - s : s - best)) best = d;
+  return best;
+}
+
+// Written from the UI task while the network task may be using `prefs`, so
+// these use their own handle.
+void settings_save_flip_screen(bool flip) {
+  g_settings.flip_screen = flip;
+  Preferences p;
+  p.begin(NS, false);
+  p.putBool("flip", flip);
+  p.end();
+}
+
+void settings_save_web_enabled(bool enabled) {
+  g_settings.web_enabled = enabled;
+  Preferences p;
+  p.begin(NS, false);
+  p.putBool("web_on", enabled);
+  p.end();
 }
 
 void settings_save_pkce_verifier(const String& v) { put("pkce", v); }

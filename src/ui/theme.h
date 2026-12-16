@@ -52,3 +52,6 @@ LV_FONT_DECLARE(font_icons_32)
 #define ICON_CAST            "\xEE\x8C\x87"
 #define ICON_QUEUE_MUSIC     "\xEE\x80\xBD"
 #define ICON_MORE_HORIZ      "\xEE\x97\x93"
+#define ICON_SETTINGS        "\xEE\xA2\xB8"
+#define ICON_SCREEN_ROTATION "\xEE\x87\x81"
+#define ICON_LANGUAGE        "\xEE\xA2\x94"

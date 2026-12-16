@@ -236,7 +236,7 @@ void display_init() {
   digitalWrite(PIN_LED_B, HIGH);
 
   tft.init();
-  tft.setRotation(1);  // landscape, USB on the right
+  tft.setRotation(g_settings.flip_screen ? 3 : 1);  // landscape, USB on the right (left when flipped)
   tft.setBrightness(BRIGHTNESS_ON);
   tft.fillScreen(TFT_BLACK);
 
@@ -262,6 +262,19 @@ void display_init() {
 
   last_activity = millis();
 }
+
+void display_set_flipped(bool flipped) {
+  if (flipped != g_settings.flip_screen) settings_save_flip_screen(flipped);
+  // LovyanGFX turns the touch coordinates with the picture; the calibration
+  // is stored in panel coordinates, so it still fits.
+  tft.setRotation(flipped ? 3 : 1);
+  if (disp) {
+    lv_obj_invalidate(lv_screen_active());
+    lv_obj_invalidate(lv_layer_top());
+  }
+}
+
+bool display_flipped() { return g_settings.flip_screen; }
 
 void display_set_brightness(uint8_t level) { tft.setBrightness(level); }
 

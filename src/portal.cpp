@@ -21,6 +21,7 @@ WebServer server(80);
 DNSServer dns;
 bool ap = false;
 bool started = false;
+bool serving = false;  // the HTTP server is listening
 std::vector<String> networks;
 
 const char CSS[] PROGMEM = R"css(
@@ -116,11 +117,61 @@ String app_help() {
 void scan_networks() {
   networks.clear();
   int n = WiFi.scanNetworks(false, false);
+  if (n < 0) {
+    // The STA half is busy retrying the saved network; stop that and try again.
+    WiFi.disconnect(false);
+    delay(100);
+    n = WiFi.scanNetworks(false, false);
+  }
+  // Strongest first (the driver usually sorts already, but not always).
+  std::vector<std::pair<int, String>> found;
   for (int i = 0; i < n; ++i) {
     String s = WiFi.SSID(i);
-    if (s.length() && std::find(networks.begin(), networks.end(), s) == networks.end()) networks.push_back(s);
+    if (s.isEmpty()) continue;
+    auto it = std::find_if(found.begin(), found.end(), [&](const std::pair<int, String>& f) { return f.second == s; });
+    if (it == found.end()) found.emplace_back(WiFi.RSSI(i), s);
+    else it->first = std::max(it->first, (int)WiFi.RSSI(i));
   }
   WiFi.scanDelete();
+  std::sort(found.begin(), found.end(), [](const std::pair<int, String>& a, const std::pair<int, String>& b) {
+    return a.first > b.first;
+  });
+  for (auto& f : found) networks.push_back(f.second);
+}
+
+// A real <select> of the scanned networks plus "Other…" for a hidden one.
+// (An <input list=…> datalist doesn't open in the phone's captive-portal
+// browser, and Chrome filters it by the prefilled name.) The select is named
+// `pick`; the text box `ssid` wins when filled.
+String network_picker() {
+  const String& saved = g_settings.wifi_ssid;
+  bool saved_listed = std::find(networks.begin(), networks.end(), saved) != networks.end();
+  bool other = networks.empty() || (saved.length() && !saved_listed);
+  String b;
+  b += F("<label>Network</label>");
+  if (!networks.empty()) {
+    b += F("<select name=pick id=pick onchange=pickNet()>");
+    for (auto& n : networks) {
+      b += "<option value='" + esc(n) + "'";
+      if (n == saved) b += F(" selected");
+      b += ">" + esc(n) + "</option>";
+    }
+    b += F("<option value=''");
+    if (other) b += F(" selected");
+    b += F(">Other network&hellip;</option></select>");
+  }
+  b += F("<input name=ssid id=ssid autocomplete=off spellcheck=false placeholder='Network name'");
+  if (other) b += " value='" + esc(saved) + "'";
+  if (!networks.empty()) {
+    b += F(" style='margin-top:8px'");
+    if (!other) b += F(" hidden");
+  }
+  b += F("><small>");
+  if (networks.empty()) b += F("No networks found &middot; ");
+  b += F("<a href='/?rescan=1'>Rescan</a> &middot; 2.4 GHz networks only</small>"
+         "<script>function pickNet(){var p=document.getElementById('pick'),s=document.getElementById('ssid');"
+         "s.hidden=p.value!=='';s.value='';if(!s.hidden)s.focus()}</script>");
+  return b;
 }
 
 void handle_ap_root() {
@@ -132,13 +183,9 @@ void handle_ap_root() {
     b += esc(g_model.status_msg);
     b += "</p>";
   }
-  b += F("<form method=post action=/save><div class=card><h2><span class=n>1</span>Wi-Fi</h2>"
-         "<label>Network</label><input name=ssid list=nets required autocomplete=off value='");
-  b += esc(g_settings.wifi_ssid);
-  b += F("'><datalist id=nets>");
-  for (auto& n : networks) b += "<option value='" + esc(n) + "'>";
-  b += F("</datalist><small><a href='/?rescan=1'>Rescan</a> &middot; 2.4 GHz networks only</small>"
-         "<label>Password</label><input name=pass type=password autocomplete=off></div>"
+  b += F("<form method=post action=/save><div class=card><h2><span class=n>1</span>Wi-Fi</h2>");
+  b += network_picker();
+  b += F("<label>Password</label><input name=pass type=password autocomplete=off></div>"
          "<div class=card><h2><span class=n>2</span>Spotify app</h2>");
   b += app_help();
   b += app_fields();
@@ -149,6 +196,7 @@ void handle_ap_root() {
 void handle_save() {
   String ssid = server.arg("ssid");
   ssid.trim();
+  if (ssid.isEmpty()) ssid = server.arg("pick");  // chosen from the list
   if (ssid.isEmpty()) {
     send_page("<p class=err>Please choose a Wi-Fi network.</p><a class='btn ghost' href=/>Back</a>", 400);
     return;
@@ -340,11 +388,20 @@ void portal_begin(bool ap_mode) {
     portal_display_routes(server);
   }
   server.onNotFound(handle_not_found);
-  server.begin();
 }
 
 void portal_loop() {
   if (!started) return;
+  // The page can be switched off on the device, but never while it is needed
+  // to finish setup (Wi-Fi, Spotify app, linking).
+  bool want = ap || g_settings.web_enabled || g_model.phase != AppPhase::Ready;
+  if (want != serving) {
+    serving = want;
+    if (want) server.begin();
+    else server.stop();
+    Serial.printf("[web] page %s\n", want ? "on" : "off");
+  }
+  if (!serving) return;
   if (ap) dns.processNextRequest();
   uint32_t t0 = millis();
   server.handleClient();

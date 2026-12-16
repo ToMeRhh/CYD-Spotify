@@ -6,7 +6,7 @@
 
 #define SEL(part, state) ((lv_style_selector_t)(part) | (lv_style_selector_t)(state))
 
-enum class Screen : uint8_t { Setup, Now, Library, Devices };
+enum class Screen : uint8_t { Setup, Now, Library, Devices, Settings };
 
 void ui_go(Screen s);
 Screen ui_current();
@@ -31,7 +31,7 @@ void now_tick();
 struct NowWidgets {
   lv_obj_t *art, *title, *suffix, *artist, *time, *seek, *seek_hit;
   lv_obj_t *like, *prev, *play, *next, *menu;
-  lv_obj_t *overlay, *sheet, *tile_shuffle, *tile_repeat, *tile_devices, *tile_library, *sheet_device;
+  lv_obj_t *overlay, *sheet, *tile_shuffle, *tile_repeat, *tile_devices, *tile_library, *sheet_device, *sheet_settings;
 };
 NowWidgets now_widgets();
 // Closes the menu sheet at once, without animation.
@@ -46,6 +46,14 @@ lv_obj_t* dev_create();
 void dev_on_show();
 void dev_update();
 void dev_update_volume(const PlaybackState& pb);
+
+lv_obj_t* set_create();
+void set_on_show();
+// The widgets of the Settings screen, for tools/sim.
+struct SettingsWidgets {
+  lv_obj_t *row_flip, *sw_flip, *row_web, *sw_web, *web_sub, *ip;
+};
+SettingsWidgets set_widgets();
 
 lv_obj_t* setup_create();
 void setup_update();

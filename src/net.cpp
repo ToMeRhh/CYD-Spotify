@@ -738,6 +738,13 @@ void net_send(Cmd cmd, int32_t arg, const char* str, int32_t arg2) {
 
 void net_on_linked() { linked_flag = true; }
 
+// The net task notices the change in portal_loop().
+void net_set_web_enabled(bool enabled) {
+  if (enabled != g_settings.web_enabled) settings_save_web_enabled(enabled);
+}
+
+bool net_web_enabled() { return g_settings.web_enabled; }
+
 void net_restart_soon() { restart_at = millis() + 1500; }
 
 TaskHandle_t s_task = nullptr;

@@ -19,7 +19,17 @@ struct Settings {
   bool quiet_enabled;
   uint16_t quiet_start;         // minutes after midnight, local time
   uint16_t quiet_end;
+
+  // Set on the device's Settings screen.
+  bool flip_screen;             // turn the picture 180 degrees (USB on the left)
+  bool web_enabled;             // serve the configuration web page once linked
 };
+
+// The screensaver delays on offer, in seconds.
+constexpr uint16_t SAVER_DELAYS[] = {5, 15, 30, 60};
+constexpr int SAVER_DELAY_COUNT = sizeof(SAVER_DELAYS) / sizeof(SAVER_DELAYS[0]);
+// The offered delay closest to `s`.
+uint16_t settings_snap_saver_delay(uint32_t s);
 
 extern Settings g_settings;
 
@@ -32,6 +42,8 @@ void settings_save_pkce_verifier(const String& v);
 String settings_pkce_verifier();
 void settings_save_display(bool saver_enabled, uint16_t saver_delay_s, uint16_t photo_secs, bool quiet_enabled,
                            uint16_t quiet_start, uint16_t quiet_end, const String& tz);
+void settings_save_flip_screen(bool flip);
+void settings_save_web_enabled(bool enabled);
 void settings_factory_reset();
 
 bool settings_get_touch_cal(uint16_t out[8]);

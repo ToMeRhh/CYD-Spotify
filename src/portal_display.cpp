@@ -254,18 +254,13 @@ void handle_display_page() {
          "<label class=chk><input type=checkbox name=saver value=1");
   if (s.saver_enabled) b += " checked";
   b += F("> Show photos when idle</label><div class=two><div><label>Start after</label><select name=delay>");
-  const int delays[] = {30, 60, 120, 180, 300, 600, 900, 1800};
-  const char* delay_names[] = {"30 seconds", "1 minute", "2 minutes", "3 minutes", "5 minutes", "10 minutes", "15 minutes", "30 minutes"};
-  int cur_delay = s.saver_delay_s;
-  bool found = false;
-  for (int i = 0; i < 8; ++i) found |= delays[i] == cur_delay;
-  if (!found) cur_delay = 180;
-  for (int i = 0; i < 8; ++i) b += option(delays[i], delay_names[i], cur_delay);
+  const char* delay_names[] = {"5 seconds", "15 seconds", "30 seconds", "1 minute"};
+  for (int i = 0; i < SAVER_DELAY_COUNT; ++i) b += option(SAVER_DELAYS[i], delay_names[i], s.saver_delay_s);
   b += F("</select></div><div><label>Each photo for</label><select name=photo>");
   const int secs[] = {5, 10, 20, 30, 60, 120, 300, 600};
   const char* sec_names[] = {"5 seconds", "10 seconds", "20 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes", "10 minutes"};
   int cur_secs = s.photo_secs;
-  found = false;
+  bool found = false;
   for (int i = 0; i < 8; ++i) found |= secs[i] == cur_secs;
   if (!found) cur_secs = 20;
   for (int i = 0; i < 8; ++i) b += option(secs[i], sec_names[i], cur_secs);
@@ -297,14 +292,14 @@ void handle_display_page() {
 void handle_display_save() {
   bool saver = srv->hasArg("saver");
   bool quiet = srv->hasArg("quiet");
-  uint16_t delay_s = srv->arg("delay").toInt();
+  uint16_t delay_s = srv->hasArg("delay") ? srv->arg("delay").toInt() : g_settings.saver_delay_s;
   uint16_t photo_s = srv->arg("photo").toInt();
   uint16_t from = parse_hhmm(srv->arg("from"), g_settings.quiet_start);
   uint16_t to = parse_hhmm(srv->arg("to"), g_settings.quiet_end);
   String tz = srv->arg("tz");
   tz.trim();
   if (tz.length() > 60) tz = "";
-  settings_save_display(saver, delay_s ? delay_s : 180, photo_s ? photo_s : 20, quiet, from, to, tz);
+  settings_save_display(saver, delay_s, photo_s ? photo_s : 20, quiet, from, to, tz);
   clock_request_tz();  // applied by the UI task, which is the one reading the clock
   srv->sendHeader("Location", "/display");
   srv->send(303);

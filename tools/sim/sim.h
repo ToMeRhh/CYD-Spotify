@@ -7,6 +7,8 @@
 extern Cmd sim_last_cmd;
 extern int32_t sim_last_arg;
 extern int sim_cmd_count;
+extern bool sim_flipped;  // display_set_flipped()
+extern bool sim_web_on;   // net_set_web_enabled()
 
 void sim_init();                                        // LVGL, 320x240 display, pointer input, ui_init()
 void sim_render(const char* name);                      // redraw everything, write tools/sim/out/<name>.png

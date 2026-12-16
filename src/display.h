@@ -7,6 +7,10 @@ void display_init();
 // Runs the 4-corner touch calibration on screen (blocking) and stores the result.
 void display_calibrate_touch();
 
+// Turns the picture (and touch) 180 degrees and remembers it. UI task only.
+void display_set_flipped(bool flipped);
+bool display_flipped();
+
 // Backlight control (0-255). Touch wakes the screen through display_note_activity().
 void display_set_brightness(uint8_t level);
 void display_note_activity();
