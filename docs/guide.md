@@ -171,8 +171,8 @@ The images land in `tools/sim/out/`. `tools/sim/sim.sh test` runs the UI unit te
 
 The README screenshots come from the same renderer: `tools/sim/sim.sh shots && python3 tools/readme/make_images.py`
 draws every screen with made-up music. The photo at the top is real (`docs/img/photo.jpg`).
-`python3 tools/readme/render_desk.py` ray-marches a rendered desk scene into `docs/img/desk.jpg`, an alternative to the photo
-that the README doesn't use at the moment (numpy and Pillow; a few minutes, or `--preview` for a quick look).
+`python3 tools/readme/render_desk.py` ray-marches a rendered desk scene into `docs/img/desk.jpg`, if you'd rather have a render
+than a photo; that file isn't kept in the repo (numpy and Pillow; a few minutes, or `--preview` for a quick look).
 
 ### The web flasher
 
@@ -244,6 +244,7 @@ core 0  net task ── Wi-Fi / mDNS / web portal ── Spotify Web API (TLS ke
 - Code: MIT (see [`LICENSE`](../LICENSE)).
 - [Inter](https://rsms.me/inter/) and [Noto Sans Hebrew](https://fonts.google.com/noto/specimen/Noto+Sans+Hebrew): SIL Open Font License 1.1.
 - [Material Icons](https://github.com/google/material-design-icons): Apache License 2.0.
+- The full texts of the font licences are in [`licenses/`](../licenses).
 - [LVGL](https://lvgl.io) (MIT), [LovyanGFX](https://github.com/lovyan03/LovyanGFX) (FreeBSD), [ArduinoJson](https://arduinojson.org) (MIT).
   The screensaver clock uses LovyanGFX's FreeSansBold font, from [GNU FreeFont](https://www.gnu.org/software/freefont/) (GPLv3 with the font exception).
 - [Arduino-ESP32](https://github.com/espressif/arduino-esp32) (LGPL-2.1) and [ESP-IDF](https://github.com/espressif/esp-idf) (Apache-2.0) are built into the firmware.
