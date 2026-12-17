@@ -27,6 +27,7 @@ PAGE_FILES = ["index.html", "style.css", "app.js", "image.js", "icon.svg"]
 BOARDS = ["cyd", "cyd2usb"]
 KINDS = ["full", "app"]
 FILE_RE = re.compile(r"^cyd-spotify-(\w+)-(full|app)\.bin$")
+LICENSES = "THIRD-PARTY-LICENSES.txt"  # licences of what the firmware contains, served next to it
 
 
 def gh(*args):
@@ -81,7 +82,10 @@ def describe(tag_dir, rel_dir, sums):
     if not boards:
         return None
     order = sorted(boards, key=lambda b: BOARDS.index(b) if b in BOARDS else len(BOARDS))
-    return {"boards": {b: boards[b] for b in order}, "partitions": layout}
+    info = {"boards": {b: boards[b] for b in order}, "partitions": layout}
+    if (tag_dir / LICENSES).exists():
+        info["licenses"] = f"{rel_dir}/{LICENSES}"
+    return info
 
 
 def read_sums(d):
@@ -103,7 +107,7 @@ def from_releases(out, repo):
         d = out / "firmware" / tag
         d.mkdir(parents=True, exist_ok=True)
         gh("release", "download", tag, "--repo", repo, "--dir", str(d), "--clobber",
-           "--pattern", "cyd-spotify-*.bin", "--pattern", "SHA256SUMS.txt")
+           "--pattern", "cyd-spotify-*.bin", "--pattern", "SHA256SUMS.txt", "--pattern", LICENSES)
         info = describe(d, f"firmware/{tag}", read_sums(d))
         if not info:
             shutil.rmtree(d)
@@ -126,7 +130,7 @@ def from_local(out, src, tag):
     d = out / "firmware" / tag
     d.mkdir(parents=True, exist_ok=True)
     for f in Path(src).iterdir():
-        if FILE_RE.match(f.name):
+        if FILE_RE.match(f.name) or f.name == LICENSES:
             shutil.copy2(f, d / f.name)
     info = describe(d, f"firmware/{tag}", {})
     if not info:
