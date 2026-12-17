@@ -340,7 +340,8 @@ void saver_loop() {
 
   switch (mode) {
     case Mode::Off:
-      // Quiet hours apply in every state (also while waiting for Wi-Fi or a re-link);
+      // Quiet hours apply in every state once the clock is set (so not in the setup hotspot,
+      // where NTP hasn't run, but while reconnecting or waiting for a re-link);
       // the slideshow and dimming only once the app is running normally.
       if (quiet && idle >= saver_delay) {
         enter_dark();

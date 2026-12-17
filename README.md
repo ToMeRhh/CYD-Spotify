@@ -43,7 +43,7 @@ The flasher checks the firmware and the board before writing, and watches the bo
 **3. Calibrate and connect.** Tap the four arrows on screen. Then scan the QR code to join the **CYD-Spotify** hotspot,
 pick your Wi-Fi (2.4 GHz), paste the Client ID and save.
 
-**4. Link your account.** Scan the next QR code (or open `http://cyd-spotify.local/`), tap **Log in with Spotify**
+**4. Link your account.** Scan the next QR code (it opens the device's IP address; `http://cyd-spotify.local/` works too), tap **Log in with Spotify**
 and approve. The browser lands on a `127.0.0.1` page that doesn't load: **that's expected**. Copy its full address,
 paste it into the device page and tap **Finish**. Done.
 
@@ -66,5 +66,5 @@ More in the **[guide](docs/guide.md)**: the photo screensaver, quiet hours, trou
 
 MIT licensed. Built with [LVGL](https://lvgl.io), [LovyanGFX](https://github.com/lovyan03/LovyanGFX) and [ArduinoJson](https://arduinojson.org);
 [Inter](https://rsms.me/inter/), [Noto Sans Hebrew](https://fonts.google.com/noto/specimen/Noto+Sans+Hebrew) and [Material Icons](https://github.com/google/material-design-icons).
-The images are rendered from the firmware's own UI (`tools/sim`, `tools/readme`); the songs and cover art in them are made up.
+The screenshots are rendered from the firmware's own UI (`tools/sim`, `tools/readme`) with made-up songs and cover art; the photo at the top is real.
 Not affiliated with or endorsed by Spotify.
