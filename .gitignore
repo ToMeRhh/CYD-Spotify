@@ -10,3 +10,6 @@ sdkconfig.old
 managed_components/
 tools/sim/build/
 tools/sim/out/
+flasher/node_modules/
+flasher/_site/
+_site/

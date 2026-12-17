@@ -1,0 +1,12 @@
+{
+  "name": "cyd-spotify-flasher",
+  "private": true,
+  "type": "module",
+  "description": "Browser flasher for CYD-Spotify, deployed to GitHub Pages",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "esptool-js": "0.7.1"
+  }
+}

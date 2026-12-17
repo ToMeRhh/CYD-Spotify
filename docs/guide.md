@@ -95,8 +95,9 @@ redirect with PKCE, and the device page walks you through a single copy-and-past
 ## Optional: one-tap login
 
 Spotify accepts any **HTTPS** redirect URI. [`docs/callback.html`](callback.html) is a tiny static page
-that forwards the login result to the display on your LAN. Host it on any HTTPS static host
-(GitHub Pages, Cloudflare Pages, Netlify, and so on), register its URL as an extra Redirect URI in the Spotify dashboard,
+that forwards the login result to the display on your LAN. It's published with the web flasher at
+`https://tomerhh.github.io/CYD-Spotify/callback.html`, or host your own copy on any HTTPS static host.
+Register its URL as an extra Redirect URI in the Spotify dashboard,
 and enter the same URL under **Advanced: redirect URI** on the device page. Logging in then brings you straight back
 to the display. The page holds no secrets: the code it forwards can't be used without the PKCE verifier,
 which never leaves the device.
@@ -106,7 +107,8 @@ which never leaves the device.
 | Symptom | Fix |
 |---|---|
 | White screen or inverted colours | Flash the other board's firmware (`cyd` ↔ `cyd2usb`) |
-| The web flasher can't connect | Use Chrome or Edge; try another USB cable (some are charge-only); hold **BOOT** while clicking **Connect** |
+| The web flasher can't connect | Use Chrome or Edge; close anything else using the port (Arduino IDE, `pio device monitor`); try another USB cable (some are charge-only); hold **BOOT**, tap **RST**, release **BOOT**, then connect |
+| No serial port in the flasher's list | Install the [CH340 driver](https://www.wch-ic.com/downloads/CH341SER_EXE.html) (Windows) and use a data cable |
 | The page at the device's IP doesn't load | It may be switched off: ⋯ menu → ⚙ → **Web settings page** |
 | Upside down in your case | ⋯ menu → ⚙ → **Flip screen** |
 | Taps land in the wrong place | Hold BOOT for ~1 s at power-on, or use *Recalibrate touch* on the web page |
@@ -118,9 +120,10 @@ which never leaves the device.
 | `INVALID_CLIENT: Invalid redirect URI` | The dashboard's Redirect URI must match the device's exactly (default `http://127.0.0.1:8888/callback`) |
 | Linking failed / `invalid_grant` | Codes expire within minutes and work once. Tap *Log in* again and paste the new address |
 
-> **Updating:** flash the `-app.bin` at `0x10000` (or `pio run -t upload`): your Wi-Fi, Spotify link and settings are kept.
-> The `-full.bin` at `0x0` is for a fresh install: it also covers the settings area, so you set up Wi-Fi and Spotify again
-> (touch calibration too). Photos stored in flash are kept either way.
+> **Updating:** in the [web flasher](https://tomerhh.github.io/CYD-Spotify/) choose **Update app** (it does so by itself when
+> CYD-Spotify is already installed and the release's partition layout matches the board's). That writes the `-app.bin` at `0x10000`,
+> like `pio run -t upload`: your Wi-Fi, Spotify link and settings are kept. **Full install** writes the `-full.bin` at `0x0`: it also
+> covers the settings area, so you set up Wi-Fi and Spotify again (touch calibration too). Photos stored in flash are kept either way.
 
 Serial logs are at 115200 baud (`pio device monitor`). For more detail, build with `-DCORE_DEBUG_LEVEL=3` in `platformio.ini`; the log then shows free heap after linking and any album-art failures.
 
@@ -154,6 +157,32 @@ The images land in `tools/sim/out/`. `tools/sim/sim.sh test` runs the UI unit te
 The README images come from the same renderer: `tools/sim/sim.sh shots && python3 tools/readme/make_images.py`
 draws every screen with made-up music, and `python3 tools/readme/render_desk.py` ray-marches the desk scene
 (numpy and Pillow; a few minutes, or `--preview` for a quick look).
+
+### The web flasher
+
+[`flasher/`](../flasher) is a static page built on [esptool-js](https://github.com/espressif/esptool-js).
+The **Web flasher** workflow publishes it to GitHub Pages together with every release's firmware, whenever
+`flasher/` changes on `main` or a release is published, edited or deleted. (Release downloads can't be fetched
+cross-origin, so the files are copied into the site.)
+
+Before writing, it checks the download's SHA-256 against the release, walks each ESP image (segments, checksum,
+appended SHA-256, chip type), the partition table's MD5, and that the app fits its partition. Then it checks the board:
+the chip is a dual-core ESP32 with enough flash, and, for **Update app**, that CYD-Spotify is installed and its partition layout
+matches the release's. A released build on the board is recognised by its ELF hash, which also preselects the board.
+esptool-js compares the flash MD5 after writing. Then the page resets the board and reads its serial log until the app reports
+its UI is up, or a crash, boot loop or brownout shows. That's the `[mem] ui` line in `setup()`: keep it, or update `analyzeBootLog`
+in `flasher/image.js`.
+
+To try it locally:
+
+```bash
+cd flasher && npm ci && npm test        # esptool-js, then the image checks (FIRMWARE_DIR=../dist adds real files)
+python3 build_site.py --out _site --local ../dist && python3 -m http.server -d _site 8000
+```
+
+Then open `http://localhost:8000` (Web Serial needs `localhost` or HTTPS). Without `--local`, the script downloads every
+release with `gh`. To turn the site on, set **Settings → Pages → Source** to **GitHub Actions** (Pages needs a public repository
+on GitHub's free plan).
 
 ## How it works
 

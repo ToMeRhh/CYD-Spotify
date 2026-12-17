@@ -43,7 +43,7 @@ void setup() {
   display_init();
   mem_mark("display");
   ui_init();
-  mem_mark("ui");
+  mem_mark("ui");  // the web flasher (flasher/image.js) waits for this line to confirm a good boot
   net_start();
 }
 

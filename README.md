@@ -35,11 +35,10 @@ You need a **CYD** (ESP32-2432S028R, classic or the 2-USB variant), **Spotify Pr
 **1. Create a Spotify app.** On the [Spotify developer dashboard](https://developer.spotify.com/dashboard), click **Create app**, add
 the Redirect URI `http://127.0.0.1:8888/callback`, tick **Web API** and save. Copy the **Client ID** (you don't need the secret).
 
-**2. Flash the firmware from your browser.**
-1. Download the firmware from [Releases](../../releases/latest): `cyd-spotify-cyd-full.bin` for the classic board (one micro-USB port),
-   or `cyd-spotify-cyd2usb-full.bin` for the variant with micro-USB *and* USB-C.
-2. Plug the board in and open the [ESP web flasher](https://espressif.github.io/esptool-js/). Click **Connect** and pick the board's serial port.
-3. Set **Flash Address** to `0x0`, choose the `.bin` file, and click **Program**. When it's done, press the board's **RST** button.
+**2. Install the firmware from your browser.** Plug the board in and open the
+**[CYD-Spotify web flasher](https://tomerhh.github.io/CYD-Spotify/)** in Chrome or Edge. Pick your board
+(*Classic*: one micro-USB port; *2-USB*: micro-USB and USB-C), click **Connect board**, choose its serial port, then **Install**.
+The flasher checks the firmware and the board before writing, and watches the board start afterwards.
 
 **3. Calibrate and connect.** Tap the four arrows on screen. Then scan the QR code to join the **CYD-Spotify** hotspot,
 pick your Wi-Fi (2.4 GHz), paste the Client ID and save.
@@ -48,12 +47,13 @@ pick your Wi-Fi (2.4 GHz), paste the Client ID and save.
 and approve. The browser lands on a `127.0.0.1` page that doesn't load: **that's expected**. Copy its full address,
 paste it into the device page and tap **Finish**. Done.
 
-> **Updating later?** Flash `cyd-spotify-<board>-app.bin` at `0x10000` instead: it keeps your Wi-Fi, Spotify link and settings
-> (the `-full.bin` starts from scratch).
+> **Updating later?** Open the flasher again: it recognises CYD-Spotify on the board and picks **Update app**,
+> which keeps your Wi-Fi, Spotify link and settings.
 >
-> **Colours inverted or a white screen?** You flashed the other board's file: flash the other one.
+> **Colours inverted or a white screen?** Install the other board's build.
 >
-> **Prefer building from source?** `pio run -e cyd -t upload` (or `-e cyd2usb`) with [PlatformIO](https://platformio.org/).
+> **Rather do it by hand?** The files are on [Releases](../../releases/latest) (`-full.bin` at `0x0`, `-app.bin` at `0x10000`),
+> or build it with [PlatformIO](https://platformio.org/): `pio run -e cyd -t upload` (or `-e cyd2usb`).
 
 ## Using it
 

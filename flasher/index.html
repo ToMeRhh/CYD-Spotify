@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CYD-Spotify · Web flasher</title>
+<meta name="description" content="Install CYD-Spotify on an ESP32 Cheap Yellow Display from your browser.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon.svg" alt="" width="52" height="52">
+    <div>
+      <h1><span>CYD</span>-Spotify</h1>
+      <p>Install it on your Cheap Yellow Display, right from the browser.</p>
+    </div>
+  </header>
+
+  <div id="unsupported" class="banner fail" hidden>
+    This browser can't talk to USB serial ports. Open this page in <b>Chrome</b> or <b>Edge</b> on a computer.
+  </div>
+
+  <section class="card" id="choose">
+    <div class="row">
+      <label for="version">Version</label>
+      <div class="field">
+        <select id="version" disabled><option>Loading…</option></select>
+        <a id="notes" class="link" target="_blank" rel="noopener" hidden>Release notes ↗</a>
+      </div>
+    </div>
+
+    <div class="row">
+      <span class="label" id="board-label">Board</span>
+      <div class="seg" role="radiogroup" aria-labelledby="board-label">
+        <label><input type="radio" name="board" value="cyd" checked>
+          <span><b>Classic</b><small>One micro-USB port</small></span></label>
+        <label><input type="radio" name="board" value="cyd2usb">
+          <span><b>2-USB</b><small>Micro-USB + USB-C</small></span></label>
+      </div>
+    </div>
+
+    <div class="row">
+      <span class="label" id="kind-label">Install</span>
+      <div class="seg" role="radiogroup" aria-labelledby="kind-label">
+        <label><input type="radio" name="kind" value="full" checked>
+          <span><b>Full install</b><small>Erases Wi-Fi and settings</small></span></label>
+        <label><input type="radio" name="kind" value="app">
+          <span><b>Update app</b><small>Keeps Wi-Fi and settings</small></span></label>
+      </div>
+    </div>
+
+    <p id="hint" class="hint" hidden></p>
+
+    <div class="actions">
+      <button id="connect" class="primary" disabled>Connect board</button>
+      <button id="install" class="primary" hidden disabled>Install</button>
+      <button id="disconnect" class="ghost" hidden>Disconnect</button>
+    </div>
+  </section>
+
+  <section class="card" id="status">
+    <ul id="checks" class="checks"></ul>
+    <div id="progress" class="progress" hidden>
+      <div class="bar"><i></i></div>
+      <span id="progress-text"></span>
+    </div>
+    <div id="result" class="banner" hidden></div>
+    <details id="log-box">
+      <summary>Log</summary>
+      <pre id="log"></pre>
+    </details>
+  </section>
+
+  <footer>
+    Plug the board in with a data USB cable. No port listed? Install the
+    <a href="https://www.wch-ic.com/downloads/CH341SER_EXE.html" target="_blank" rel="noopener">CH340 driver</a>.
+    · <a id="repo" href="https://github.com/ToMeRhh/CYD-Spotify" target="_blank" rel="noopener">Source &amp; guide</a>
+  </footer>
+</main>
+</body>
+</html>
