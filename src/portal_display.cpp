@@ -184,11 +184,6 @@ let guess='';
     guess='<'+n+'>'+(o>0?'-':'')+h+(m?':'+String(m).padStart(2,'0'):'');$('tzhint').hidden=false}}}
  if(sel>=0)s.selectedIndex=sel;else{s.value='';$('tzc').value=guess||cur}tzSync()}
 function tzSync(){const s=$('tzsel');$('tzcw').hidden=s.value!=='';if(s.value)$('tzc').value=s.value}
-window.addEventListener('DOMContentLoaded',()=>{cv=$('cv');cx=cv.getContext('2d');let d=null;
- cv.onpointerdown=e=>{d={x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId)};
- cv.onpointermove=e=>{if(!d)return;const k=W/cv.clientWidth;ox+=(e.clientX-d.x)*k;oy+=(e.clientY-d.y)*k;d={x:e.clientX,y:e.clientY};draw()};
- cv.onpointerup=cv.onpointercancel=()=>d=null;
- cv.onwheel=e=>{e.preventDefault();const z=$('zoom');z.value=Math.min(4,Math.max(1,+z.value-e.deltaY/500));zoom(+z.value)}});
 </script>
 )html";
 
