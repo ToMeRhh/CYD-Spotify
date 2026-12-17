@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 12 px
  * Bpp: 4
- * Opts: --bpp 4 --format lvgl --no-compress --lv-include lvgl.h --font Inter-Medium.ttf -r 0x20-0x7E,0xA0-0x17F,0x2010-0x2027,0x2030-0x203A,0x20AC --font NotoSansHebrew.ttf -r 0x5D0-0x5EA,0x5F0-0x5F4 --size 12 -o /root/dev/CYD-Spotify/src/fonts/font_text_12.c
+ * Opts: --bpp 4 --format lvgl --no-compress --lv-include lvgl.h --font Inter-Medium.ttf -r 0x20-0x7E,0xA0-0x17F,0x2010-0x2027,0x2030-0x203A,0x20AC --font NotoSansHebrew.ttf -r 0x5D0-0x5EA,0x5F0-0x5F4 --size 12 -o ../../src/fonts/font_text_12.c
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE

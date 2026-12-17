@@ -35,7 +35,8 @@ Open the device page and tap **Screen & photos**.
   moving equalizer bars next to it (just the bars if the art hasn't loaded). It disappears when playback pauses.
 - **Quiet hours.** Set a range such as 23:00 → 07:00 and your time zone. During quiet hours the backlight and panel
   switch fully off. A tap wakes the screen as normal; after the same idle time as the screensaver it goes dark again instead of showing photos.
-  Quiet hours also apply while the display is waiting for Wi-Fi or for you to re-link Spotify. When quiet hours end,
+  Quiet hours also apply while the display is reconnecting or waiting for you to re-link Spotify (not in the setup hotspot,
+  where the clock isn't set yet). When quiet hours end,
   the slideshow resumes. The device sets its clock over NTP; the page shows the device's current time so you can check the time zone.
 
 ### About "recommended stations"
@@ -63,8 +64,8 @@ read Spotify-made playlists. So the *For you* tab is built from what the API sti
 
 ## Linking your account
 
-The display now shows a second QR code with its local address, such as `http://192.168.1.42/` or
-`http://cyd-spotify.local/`. Open it on a phone or computer on the same Wi-Fi, then:
+The display now shows a second QR code with its local address, such as `http://192.168.1.42/`
+(`http://cyd-spotify.local/` also works on most devices). Open it on a phone or computer on the same Wi-Fi, then:
 
 1. Tap **Log in with Spotify** and approve.
 2. Spotify redirects to `http://127.0.0.1:8888/callback?code=…`, which **fails to load. That's expected.**
@@ -75,14 +76,14 @@ That's it. The refresh token is kept in flash, so you only do this once.
 ## Web page & maintenance
 
 The device runs a small web page at its IP address and at `http://cyd-spotify.local/`. From it you can unlink
-your account, change the Spotify app, recalibrate touch, change Wi-Fi, or factory-reset.
+your account (after which you can change the Spotify app), and under **Device** recalibrate touch, restart, change Wi-Fi, or factory-reset.
 
 You can switch the page off on the device (⋯ menu → ⚙ → **Web settings page**), for example on a shared network.
 It still comes on while it's needed: in the setup hotspot and until Spotify is linked. Turn it back on from the same switch.
 
 **Hardware shortcuts:** hold **BOOT** while powering on:
-- ~1 s: recalibrate touch
-- 6 s: factory reset (erases Wi-Fi, Spotify link and calibration)
+- ~1 s (anything under 6 s): recalibrate touch
+- 6 s: factory reset (erases Wi-Fi, the Spotify link, calibration and all settings; photos are kept)
 
 ## Why not Spotify-Diy-Thing?
 
@@ -114,7 +115,8 @@ which never leaves the device.
 | Taps land in the wrong place | Hold BOOT for ~1 s at power-on, or use *Recalibrate touch* on the web page |
 | "No active Spotify device" | Open Spotify on a phone, computer or speaker once; afterwards the display can wake it |
 | "Spotify: Check settings on developer.spotify.com/dashboard…" (403) | The account isn't allowed in your development-mode app: add its email under **User Management** in the dashboard |
-| Photos don't show up / "no storage available" | Insert the SD card before powering on (hot-plug isn't detected); FAT32-formatted cards work best |
+| Photos don't show up / "no storage available" | Insert the SD card before powering on (hot-plug isn't detected); only FAT32 cards work, exFAT cards are ignored and photos go to flash |
+| Setup hotspot appears after a power cut | The saved Wi-Fi wasn't reachable at boot. The device retries it every minute and restarts once it's back; or join the hotspot and pick a network |
 | Quiet hours never start | Check the time zone and *Device time* on the Screen & photos page; the clock needs internet access (NTP) |
 | "Spotify Premium is required" | Player control needs Premium (and so does the owner of a dev-mode app) |
 | `INVALID_CLIENT: Invalid redirect URI` | The dashboard's Redirect URI must match the device's exactly (default `http://127.0.0.1:8888/callback`) |
@@ -125,7 +127,8 @@ which never leaves the device.
 > like `pio run -t upload`: your Wi-Fi, Spotify link and settings are kept. **Full install** writes the `-full.bin` at `0x0`: it also
 > covers the settings area, so you set up Wi-Fi and Spotify again (touch calibration too). Photos stored in flash are kept either way.
 
-Serial logs are at 115200 baud (`pio device monitor`). For more detail, build with `-DCORE_DEBUG_LEVEL=3` in `platformio.ini`; the log then shows free heap after linking and any album-art failures.
+Serial logs are at 115200 baud (`pio device monitor`). The log always shows free memory at each stage and any album-art failures.
+For more detail, build with `-DCORE_DEBUG_LEVEL=3` in `platformio.ini`: that adds Spotify API errors, JSON parse failures and the like.
 
 ## Building from source
 
@@ -136,7 +139,7 @@ pio run -e cyd -t upload      # classic CYD (ILI9341)
 # pio run -e cyd2usb -t upload  # 2-USB variant (ST7789); use this if colours look inverted
 ```
 
-The first build takes a few minutes: Arduino-ESP32 is compiled together with ESP-IDF from source
+The first build takes up to ~10 minutes: Arduino-ESP32 is compiled together with ESP-IDF from source
 (see *Why ESP-IDF* below). Later builds only recompile what changed.
 
 `pio run -e cyd` writes `.pio/build/cyd/firmware.factory.bin` (the `-full.bin` of a release, flashed at `0x0`)
@@ -168,8 +171,8 @@ The images land in `tools/sim/out/`. `tools/sim/sim.sh test` runs the UI unit te
 
 The README screenshots come from the same renderer: `tools/sim/sim.sh shots && python3 tools/readme/make_images.py`
 draws every screen with made-up music. The photo at the top is real (`docs/img/photo.jpg`).
-`python3 tools/readme/render_desk.py` ray-marches a rendered desk scene into `docs/img/desk.jpg`
-(numpy and Pillow; a few minutes, or `--preview` for a quick look).
+`python3 tools/readme/render_desk.py` ray-marches a rendered desk scene into `docs/img/desk.jpg`, an alternative to the photo
+that the README doesn't use at the moment (numpy and Pillow; a few minutes, or `--preview` for a quick look).
 
 ### The web flasher
 
@@ -188,8 +191,11 @@ in `flasher/image.js`.
 
 To try it locally:
 
+To check real firmware too, copy a build into `dist/` under the release names, as the Release workflow does:
+`.pio/build/cyd/firmware.factory.bin` → `dist/cyd-spotify-cyd-full.bin` and `firmware.bin` → `dist/cyd-spotify-cyd-app.bin`.
+
 ```bash
-cd flasher && npm ci && npm test        # esptool-js, then the image checks (FIRMWARE_DIR=../dist adds real files)
+cd flasher && npm ci && npm test        # esptool-js, then the image checks (also of any files in ../dist; FIRMWARE_DIR overrides)
 python3 build_site.py --out _site --local ../dist && python3 -m http.server -d _site 8000
 ```
 
@@ -221,8 +227,9 @@ core 0  net task ── Wi-Fi / mDNS / web portal ── Spotify Web API (TLS ke
   It also leaves out Bluetooth and PSRAM support. To change a setting, edit `sdkconfig.defaults` and delete
   `sdkconfig.cyd*` so the next build re-reads it.
 - `src/spotify.*`: PKCE auth, token refresh (rotating refresh tokens are saved), player and library calls.
-  It uses the post-February-2026 endpoints (`/me/library`, `/playlists/{id}/items` and so on).
-- `src/net.cpp`: polling every 2 s (8 s when dimmed, and early at the end of a track), optimistic UI updates,
+  It uses the endpoints that still work after Spotify's February 2026 changes: `/me/library` to like and check songs, plus
+  `/me/player/*`, `/me/playlists`, `/me/albums`, `/me/top/*` and `/me/player/recently-played`.
+- `src/net.cpp`: polling every 2 s (8 s while dimmed or showing the screensaver, and early at the end of a track), optimistic UI updates,
   device fallback when nothing is active, and rate-limit back-off.
 - `src/ui/*`: the LVGL screens (Now Playing, Library, Devices, Settings, Setup).
 - `src/screensaver.cpp`: slideshow, music indicator and quiet hours. A 320×240 frame buffer won't fit in RAM, so while
@@ -238,5 +245,8 @@ core 0  net task ── Wi-Fi / mDNS / web portal ── Spotify Web API (TLS ke
 - [Inter](https://rsms.me/inter/) and [Noto Sans Hebrew](https://fonts.google.com/noto/specimen/Noto+Sans+Hebrew): SIL Open Font License 1.1.
 - [Material Icons](https://github.com/google/material-design-icons): Apache License 2.0.
 - [LVGL](https://lvgl.io) (MIT), [LovyanGFX](https://github.com/lovyan03/LovyanGFX) (FreeBSD), [ArduinoJson](https://arduinojson.org) (MIT).
+  The screensaver clock uses LovyanGFX's FreeSansBold font, from [GNU FreeFont](https://www.gnu.org/software/freefont/) (GPLv3 with the font exception).
+- [Arduino-ESP32](https://github.com/espressif/arduino-esp32) (LGPL-2.1) and [ESP-IDF](https://github.com/espressif/esp-idf) (Apache-2.0) are built into the firmware.
+- The web flasher uses [esptool-js](https://github.com/espressif/esptool-js) (Apache-2.0).
 
 Not affiliated with or endorsed by Spotify.
