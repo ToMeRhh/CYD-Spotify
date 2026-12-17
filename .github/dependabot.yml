@@ -1,0 +1,15 @@
+# Keeps the SHA-pinned workflow actions and the flasher's npm packages current.
+# (PlatformIO libraries aren't supported by Dependabot: bump platformio.ini by hand.)
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /flasher
+    schedule:
+      interval: monthly

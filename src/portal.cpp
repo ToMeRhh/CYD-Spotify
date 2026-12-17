@@ -56,6 +56,7 @@ String esc(const String& s) {
     else if (c == '>') o += "&gt;";
     else if (c == '&') o += "&amp;";
     else if (c == '"') o += "&quot;";
+    else if (c == '\'') o += "&#39;";  // values also go in single-quoted attributes
     else o += c;
   }
   return o;

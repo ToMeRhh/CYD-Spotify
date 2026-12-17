@@ -1,6 +1,10 @@
 # Publishes the web flasher (flasher/) to GitHub Pages, with the firmware of every release.
-# Runs when the flasher changes on main, when a release is published, edited or deleted,
-# and on demand. Needs Settings → Pages → Source: "GitHub Actions".
+# Runs when the flasher changes on main, after the Release workflow publishes, and on demand
+# (run it by hand after editing or deleting a release in the GitHub UI).
+# Needs Settings → Pages → Source: "GitHub Actions".
+#
+# No `release` trigger on purpose: release events run the workflow and checkout from the
+# release's tag, so editing an old release would redeploy that tag's (older) flasher code.
 name: Web flasher
 
 on:
@@ -10,14 +14,10 @@ on:
       - flasher/**
       - docs/callback.html
       - .github/workflows/flasher.yml
-  release:
-    types: [published, edited, deleted]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -27,14 +27,16 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: flasher/package-lock.json
       - name: Install esptool-js
-        run: npm ci
+        run: npm ci --ignore-scripts
         working-directory: flasher
       - name: Build the site
         run: python3 flasher/build_site.py --out _site
@@ -45,17 +47,21 @@ jobs:
         working-directory: flasher
         env:
           FIRMWARE_DIR: ${{ github.workspace }}/_site/firmware
-      - uses: actions/configure-pages@v6
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: _site
 
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    # Only the deploy job can publish to Pages.
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
