@@ -140,6 +140,27 @@ def from_local(out, src, tag):
              "latest": True, "url": "", **info}]
 
 
+# (file, text in it, what that text becomes) for every reference to a page file
+STAMPED = [
+    ("index.html", 'href="style.css"', 'href="style.css?v={v}"'),
+    ("index.html", 'src="app.js"', 'src="app.js?v={v}"'),
+    ("app.js", 'from "./vendor/esptool.js"', 'from "./vendor/esptool.js?v={v}"'),
+    ("app.js", 'from "./image.js"', 'from "./image.js?v={v}"'),
+]
+
+
+def stamp_urls(out, sources):
+    """Version the page's own URLs. Pages lets browsers cache files for 10 minutes, so a reload
+    after a deploy could otherwise run the new index.html with the old app.js, or the old one."""
+    v = hashlib.sha256(b"".join(p.read_bytes() for p in sources)).hexdigest()[:10]
+    for name, old, new in STAMPED:
+        path = out / name
+        text = path.read_text()
+        if text.count(old) != 1:
+            sys.exit(f"{name}: expected one {old!r} to version, found {text.count(old)}")
+        path.write_text(text.replace(old, new.format(v=v)))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True, type=Path)
@@ -157,6 +178,7 @@ def main():
     for f in PAGE_FILES:
         shutil.copy2(HERE / f, a.out / f)
     shutil.copy2(bundle, a.out / "vendor/esptool.js")
+    stamp_urls(a.out, [HERE / f for f in PAGE_FILES] + [bundle])
     shutil.copy2(HERE / "node_modules/esptool-js/LICENSE", a.out / "vendor/esptool-js-LICENSE")
     shutil.copy2(ROOT / "docs/callback.html", a.out / "callback.html")  # optional HTTPS redirect page
     (a.out / ".nojekyll").touch()
