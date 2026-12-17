@@ -64,7 +64,7 @@ More in the **[guide](docs/guide.md)**: the photo screensaver, quiet hours, trou
 
 ## Credits
 
-MIT licensed; the fonts keep their own licences (see [`licenses/`](licenses)). Built with [LVGL](https://lvgl.io), [LovyanGFX](https://github.com/lovyan03/LovyanGFX) and [ArduinoJson](https://arduinojson.org);
+MIT licensed; the fonts keep their own licences (see [`licenses/`](licenses)), and each release's `THIRD-PARTY-LICENSES.txt` covers everything built into the firmware. Built with [LVGL](https://lvgl.io), [LovyanGFX](https://github.com/lovyan03/LovyanGFX) and [ArduinoJson](https://arduinojson.org);
 [Inter](https://rsms.me/inter/), [Noto Sans Hebrew](https://fonts.google.com/noto/specimen/Noto+Sans+Hebrew) and [Material Icons](https://github.com/google/material-design-icons).
 The screenshots are rendered from the firmware's own UI (`tools/sim`, `tools/readme`) with made-up songs and cover art; the photo at the top is real.
 Not affiliated with or endorsed by Spotify.

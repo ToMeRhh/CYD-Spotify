@@ -71,6 +71,9 @@ function syncControls() {
   const notes = $("notes");
   notes.hidden = !v?.url;
   if (v?.url) notes.href = v.url;
+  const licenses = $("licenses");
+  licenses.hidden = !v?.licenses;
+  if (v?.licenses) licenses.href = v.licenses;
 }
 
 function select(changes) {

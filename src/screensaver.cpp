@@ -13,6 +13,7 @@
 #include "clock.h"
 #include "config.h"
 #include "display.h"
+#include "fonts/font_clock.h"
 #include "model.h"
 #include "photos.h"
 #include "settings.h"
@@ -105,15 +106,13 @@ void draw_clock() {
   String t = clock_text();
   if (t.isEmpty()) return;
   // Drift to a new random spot every time so nothing stays lit in one place.
-  gfx().setFont(&fonts::FreeSansBold24pt7b);
-  gfx().setTextSize(1.4f);
+  gfx().setFont(&font_clock);  // Inter, like the rest of the UI
   gfx().setTextDatum(lgfx::middle_center);
   gfx().setTextColor(lgfx::color565(150, 150, 158));
   int w = gfx().textWidth(t.c_str()), h = gfx().fontHeight();
   int x = random(w / 2 + MARGIN, SCREEN_W - w / 2 - MARGIN);
   int y = random(h / 2 + MARGIN, SCREEN_H - h / 2 - MARGIN);
   gfx().drawString(t.c_str(), x, y);
-  gfx().setTextSize(1);
 }
 
 // Always the bottom-right corner: an LCD doesn't burn in, and a fixed spot is

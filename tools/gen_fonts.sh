@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Regenerates the LVGL font sources in src/fonts/.
 # The generated .c files are committed, so you only need this if you change
-# glyph ranges, sizes or icons. Requires Node.js (npx) and curl + unzip.
+# glyph ranges, sizes or icons. Requires Node.js (npx), curl + unzip, and Python with Pillow
+# (for the screensaver clock's font).
 # The fonts' licences are in licenses/: update them there if you change a font or its version.
 set -euo pipefail
 
@@ -51,4 +52,5 @@ text_font font_text_28b   Inter-SemiBold.ttf 28
 icon_font font_icons_18 18
 icon_font font_icons_24 24
 icon_font font_icons_32 32
+python3 "$ROOT/tools/gen_clock_font.py" Inter-SemiBold.ttf "$REL_OUT/font_clock.h" 64
 echo "Done."

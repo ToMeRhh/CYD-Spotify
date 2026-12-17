@@ -71,10 +71,23 @@ jobs:
               if d["project"] != "cyd-spotify" or d["version"] != tag:
                   sys.exit(f"{kind}: expected cyd-spotify {tag}, found {d['project']} {d['version']}")
           EOF
+      - name: Licence notices for everything linked into the firmware
+        env:
+          BOARD: ${{ matrix.board }}
+        run: |
+          if [ ! -f tools/collect_licenses.py ]; then
+            echo "::warning::$TAG predates tools/collect_licenses.py: no THIRD-PARTY-LICENSES.txt"
+            exit 0
+          fi
+          python3 tools/collect_licenses.py --env "$BOARD" --tag "$TAG" --out "licenses-$BOARD.txt"
+          # Both boards link the same components; the release carries one copy.
+          if [ "$BOARD" = cyd ]; then cp licenses-cyd.txt dist/THIRD-PARTY-LICENSES.txt; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: firmware-${{ matrix.board }}
-          path: dist/*.bin
+          path: |
+            dist/*.bin
+            dist/*.txt
           if-no-files-found: error
 
   # Runs the web flasher's image checks with a read-only token, apart from the job that can write.
@@ -135,7 +148,7 @@ jobs:
           | Classic, one micro-USB port | \`cyd-spotify-cyd-full.bin\` | \`cyd-spotify-cyd-app.bin\` |
           | Micro-USB *and* USB-C | \`cyd-spotify-cyd2usb-full.bin\` | \`cyd-spotify-cyd2usb-app.bin\` |
 
-          \`SHA256SUMS.txt\` lists the files' checksums.
+          \`SHA256SUMS.txt\` lists the files' checksums. \`THIRD-PARTY-LICENSES.txt\` has the licences of the software built into the firmware.
           EOF
           if gh release view "$TAG" > /dev/null 2>&1; then
             echo "Release $TAG exists: replacing its files"
