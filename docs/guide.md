@@ -166,8 +166,9 @@ tools/sim/sim.sh render # build the native renderer and draw the Now Playing sce
 
 The images land in `tools/sim/out/`. `tools/sim/sim.sh test` runs the UI unit tests. It needs only gcc/g++.
 
-The README images come from the same renderer: `tools/sim/sim.sh shots && python3 tools/readme/make_images.py`
-draws every screen with made-up music, and `python3 tools/readme/render_desk.py` ray-marches the desk scene
+The README screenshots come from the same renderer: `tools/sim/sim.sh shots && python3 tools/readme/make_images.py`
+draws every screen with made-up music. The photo at the top is real (`docs/img/photo.jpg`).
+`python3 tools/readme/render_desk.py` ray-marches a rendered desk scene into `docs/img/desk.jpg`
 (numpy and Pillow; a few minutes, or `--preview` for a quick look).
 
 ### The web flasher

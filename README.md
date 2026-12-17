@@ -5,7 +5,7 @@ A Spotify remote with album art for the <b>ESP32-2432S028 "Cheap Yellow Display"
 It talks to the Spotify Web API on its own over Wi-Fi: no PC app, no bridge, no secrets in the firmware.
 </p>
 
-<p align="center"><img src="docs/img/desk.jpg" alt="The display in a 3D-printed case on a desk, playing a song" width="100%"></p>
+<p align="center"><img src="docs/img/photo.jpg" alt="CYD-Spotify in a 3D-printed case on a desk, playing People Are Strange by The Doors" width="100%"></p>
 
 ## Features
 
