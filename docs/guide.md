@@ -187,6 +187,9 @@ Before writing, it checks the download's SHA-256 against the release, walks each
 appended SHA-256, chip type), the partition table's MD5, and that the app fits its partition. Then it checks the board:
 the chip is a dual-core ESP32 with enough flash, and, for **Update app**, that CYD-Spotify is installed and its partition layout
 matches the release's. A released build on the board is recognised by its ELF hash, which also preselects the board.
+It talks to the stub at 921600 baud. A failed connection is retried at once at 115200, and after a failed write the next
+connection uses 115200. Add `?trace` to the page's URL
+to get esptool-js's serial trace in the log when something fails.
 esptool-js compares the flash MD5 after writing. Then the page resets the board and reads its serial log until the app reports
 its UI is up, or a crash, boot loop or brownout shows. That's the `[mem] ui` line in `setup()`: keep it, or update `analyzeBootLog`
 in `flasher/image.js`.

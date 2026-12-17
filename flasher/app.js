@@ -20,6 +20,9 @@ const BOARD_NAMES = { cyd: "Classic", cyd2usb: "2-USB" };
 const FAST_BAUD = 921600;
 const SAFE_BAUD = 115200;
 const BOOT_WATCH_MS = 15000;
+const FRAME_TIMEOUT_MS = 5000;
+// ?trace adds esptool-js's serial trace to the log when something fails.
+const TRACE = new URLSearchParams(location.search).has("trace");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const st = {
@@ -35,7 +38,7 @@ const st = {
   transport: null,
   loader: null,
   busy: false,
-  slow: false, // after a failed write, use the safe baud rate
+  slow: false, // after a failed connect or write, use the safe baud rate
   installChecks: [],
 };
 const downloads = new Map(); // path -> Promise<Uint8Array>
@@ -196,20 +199,24 @@ async function connect() {
   st.dev = { connecting: true };
   syncControls();
   render();
+  st.port = port;
   try {
-    st.port = port;
-    st.transport = new Transport(port, false);
-    st.loader = new ESPLoader({
-      transport: st.transport,
-      baudrate: st.slow ? SAFE_BAUD : FAST_BAUD,
-      romBaudrate: SAFE_BAUD,
-      terminal,
-    });
-    const desc = await st.loader.main();
-    st.dev = await inspect(desc);
+    try {
+      st.dev = await attach(port, st.slow ? SAFE_BAUD : FAST_BAUD);
+    } catch (e) {
+      if (st.slow) throw e;
+      // Some USB-serial adapters lose data at 921600: start over at the ROM's own speed.
+      log(`! ${e.message || e}`);
+      dumpTrace();
+      await closeLoader();
+      st.slow = true;
+      log(`Retrying at ${SAFE_BAUD} baud…`);
+      st.dev = await attach(port, SAFE_BAUD);
+    }
     autoPick();
   } catch (e) {
     log(`! ${e.message || e}`);
+    dumpTrace();
     await closeLoader();
     st.dev = null;
     showResult("fail", "Couldn't connect to the board", connectHint(e));
@@ -218,6 +225,52 @@ async function connect() {
   syncControls();
   render();
   refreshFirmware();
+}
+
+// Opens the port, starts the flasher stub at `baud`, and inspects the board.
+async function attach(port, baud) {
+  st.transport = new Transport(port, TRACE);
+  st.loader = new ESPLoader({ transport: st.transport, baudrate: baud, romBaudrate: SAFE_BAUD, terminal });
+  const desc = await st.loader.main();
+  return inspect(desc);
+}
+
+function dumpTrace() {
+  const trace = st.transport?.traceLog;
+  if (TRACE && trace) log(`--- serial trace (last lines) ---\n${trace.split("\n").slice(-80).join("\n")}\n---`);
+}
+
+const le32 = (...words) => {
+  const b = new Uint8Array(words.length * 4);
+  const v = new DataView(b.buffer);
+  words.forEach((w, i) => v.setUint32(i * 4, w, true));
+  return b;
+};
+
+// Reads flash through the stub. esptool-js 0.7.1's readFlash leaves the stub's closing MD5
+// frame unread, where the next command can take it for its reply; this reads it.
+async function readFlash(addr, size, what) {
+  const L = st.loader;
+  const T = st.transport;
+  try {
+    const res = await L.checkCommand("read flash", L.ESP_READ_FLASH, le32(addr, size, 0x1000, 1));
+    if (res !== 0) throw new Error(`status ${res}`);
+    const out = new Uint8Array(size);
+    let got = 0;
+    while (got < size) {
+      const p = await T.read(FRAME_TIMEOUT_MS);
+      if (!p.length) continue;
+      if (got + p.length > size) throw new Error("the board sent more than was asked for");
+      out.set(p, got);
+      got += p.length;
+      await T.write(le32(got));
+    }
+    const digest = await T.read(FRAME_TIMEOUT_MS);
+    if (digest.length !== 16) throw new Error(`expected a 16-byte digest, got ${digest.length} bytes`);
+    return out;
+  } catch (e) {
+    throw new Error(`Reading the ${what}: ${e.message || e}`);
+  }
 }
 
 // Reads chip details, then the bootloader, partition table and app header from flash.
@@ -230,10 +283,11 @@ async function inspect(desc) {
   d.mac = await chip.readMac(L);
   d.flash = await L.detectFlashSize();
   if (d.name !== "ESP32") return d;
-  d.bootloader = (await L.readFlash(BOOTLOADER_OFFSET, 16))[0] === 0xe9;
-  const pt = parsePartitions(await L.readFlash(PARTITIONS_OFFSET, PARTITIONS_SIZE));
+  log("Reading what's installed…");
+  d.bootloader = (await readFlash(BOOTLOADER_OFFSET, 16, "bootloader header"))[0] === 0xe9;
+  const pt = parsePartitions(await readFlash(PARTITIONS_OFFSET, PARTITIONS_SIZE, "partition table"));
   d.partitions = pt.ok ? pt.entries : null;
-  const head = await L.readFlash(APP_OFFSET, 0x20 + 256);
+  const head = await readFlash(APP_OFFSET, 0x20 + 256, "app header");
   d.appPresent = head[0] === 0xe9;
   d.app = d.appPresent ? parseAppDesc(head) : null;
   // Same ELF hash as a released app build = we know exactly which version and board it is.
@@ -322,6 +376,8 @@ function connectHint(e) {
     return "The port is busy. Close the Arduino IDE, PlatformIO's serial monitor or other flasher tabs, then try again.";
   if (/connect|timeout|sync|chip/i.test(m))
     return "The board didn't answer. Hold BOOT, press and release RST, let go of BOOT, then connect again. A charge-only USB cable causes this too.";
+  if (/stream stopped|noise|corrupt|digest|SLIP/i.test(m))
+    return "The board stopped answering part-way, even at the slower speed. Plug it straight into the computer (not a hub) with a short data cable, press RST, then connect again.";
   return m;
 }
 
