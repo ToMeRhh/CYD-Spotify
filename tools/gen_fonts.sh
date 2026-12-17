@@ -2,6 +2,7 @@
 # Regenerates the LVGL font sources in src/fonts/.
 # The generated .c files are committed, so you only need this if you change
 # glyph ranges, sizes or icons. Requires Node.js (npx) and curl + unzip.
+# The fonts' licences are in licenses/: update them there if you change a font or its version.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
