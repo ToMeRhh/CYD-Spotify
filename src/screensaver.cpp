@@ -35,6 +35,7 @@ constexpr int EQ_CARD = 44;
 constexpr int MARGIN = 10;
 constexpr uint16_t CARD_COLOR = 0x0841;  // near-black
 constexpr uint16_t EQ_COLOR = 0x1EEC;    // Spotify-ish green in RGB565
+constexpr uint32_t ART_WAIT_MS = 10000;  // how long the old cover stays up while the next one loads
 
 volatile bool s_active = false;
 Mode mode = Mode::Off;
@@ -48,7 +49,8 @@ uint32_t next_change = 0;
 
 // Music indicator
 Indicator shown = Indicator::None;
-const uint16_t* shown_art = nullptr;
+const uint16_t* shown_art = nullptr;  // nullptr while the old thumbnail waits for a new cover
+uint32_t art_wait_since = 0;           // 0 = not waiting (see wanted_indicator)
 int ind_x = 0, ind_y = 0;
 uint32_t next_eq_frame = 0;
 uint8_t eq_level[4] = {6, 14, 10, 18};
@@ -178,9 +180,10 @@ void draw_eq_frame() {
   gfx().endWrite();
 }
 
+// `art` nullptr keeps the thumbnail already built (the previous track's cover).
 void draw_art_indicator(const uint16_t* art) {
   if (!thumb) return;
-  build_thumb(art);
+  if (art) build_thumb(art);
   gfx().fillRoundRect(ind_x, ind_y, ART_CARD_W, ART_CARD_H, 12, CARD_COLOR);
   gfx().pushImage(ind_x + CARD_PAD, ind_y + CARD_PAD, THUMB, THUMB, (lgfx::rgb565_t*)thumb);
   draw_eq_frame();
@@ -191,10 +194,26 @@ void draw_eq_indicator() {
   draw_eq_frame();
 }
 
+// Between tracks the UI lets go of the one art buffer while the next cover
+// downloads (see fetch_art in net.cpp), so ui_now_art() is nullptr for a moment.
+// Meanwhile the old thumbnail stays up (Art with *art nullptr): the cover then
+// changes once, in place, instead of the whole screen being repainted for the
+// equalizer and again for the new cover.
 Indicator wanted_indicator(const uint16_t** art) {
   *art = thumb ? ui_now_art() : nullptr;  // no thumbnail memory: fall back to the equalizer
-  if (!ui_now_playing()) return Indicator::None;
-  return *art ? Indicator::Art : Indicator::Equalizer;
+  if (!ui_now_playing()) {
+    art_wait_since = 0;
+    return Indicator::None;
+  }
+  if (*art) {
+    art_wait_since = 0;
+    return Indicator::Art;
+  }
+  if (thumb && shown == Indicator::Art) {
+    if (!art_wait_since) art_wait_since = millis() | 1;
+    if (millis() - art_wait_since < ART_WAIT_MS) return Indicator::Art;
+  }
+  return Indicator::Equalizer;
 }
 
 // Re-reads the photo list after an upload or delete. Returns true if what's on
@@ -262,9 +281,11 @@ void update_indicator() {
     return;
   }
   if (want == Indicator::Art && shown == Indicator::Art) {
-    // New track: replace the thumbnail in place.
+    // New track: replace the thumbnail in place once its cover is there. The
+    // cover always comes back in the same buffer, so shown_art goes to nullptr
+    // while waiting: that's how the new one is told apart from the old one.
     shown_art = art;
-    draw_art_indicator(art);
+    if (art) draw_art_indicator(art);
     return;
   }
   // Indicator appears, disappears or changes size: repaint the current photo.
@@ -302,6 +323,7 @@ void exit_saver(bool to_now_playing) {
   free(thumb);
   thumb = nullptr;
   shown = Indicator::None;
+  art_wait_since = 0;
   display_swallow_touch();  // the waking tap must not press a button
   if (to_now_playing) ui_resume_now_playing();
   else ui_repaint();
