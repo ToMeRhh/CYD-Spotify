@@ -1,0 +1,134 @@
+# Builds both boards' firmware when a v* tag is pushed and publishes it as a GitHub release,
+# then refreshes the web flasher. Run it by hand with an existing tag to rebuild that release's
+# files (they replace the old ones); that works for tags that already contain this workflow and flasher/.
+#
+#   git tag v1.1.0 && git push origin v1.1.0      # a tag with a "-", like v1.1.0-rc1, makes a pre-release
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and publish
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.board }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        board: [cyd, cyd2usb]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.platformio
+            managed_components
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini', 'dependencies.lock', 'sdkconfig.defaults') }}
+          restore-keys: pio-${{ runner.os }}-
+      - name: Install PlatformIO
+        run: pip install platformio==6.1.19
+      - name: Build (the first run compiles ESP-IDF, about 10 minutes)
+        run: pio run -e ${{ matrix.board }}
+        env:
+          CYD_VERSION: ${{ env.TAG }} # embedded as the app version; see CMakeLists.txt
+      - name: Collect the files and check their version
+        env:
+          BOARD: ${{ matrix.board }}
+        run: |
+          mkdir dist
+          cp ".pio/build/$BOARD/firmware.factory.bin" "dist/cyd-spotify-$BOARD-full.bin"
+          cp ".pio/build/$BOARD/firmware.bin" "dist/cyd-spotify-$BOARD-app.bin"
+          python3 - <<'EOF'
+          import os, sys
+          sys.path.insert(0, "flasher")
+          from build_site import app_desc  # exits if the image has no app description
+          tag, board = os.environ["TAG"], os.environ["BOARD"]
+          for kind, off in (("full", 0x10000), ("app", 0)):
+              d = app_desc(open(f"dist/cyd-spotify-{board}-{kind}.bin", "rb").read(), off)
+              print(kind, d)
+              if d["project"] != "cyd-spotify" or d["version"] != tag:
+                  sys.exit(f"{kind}: expected cyd-spotify {tag}, found {d['project']} {d['version']}")
+          EOF
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-${{ matrix.board }}
+          path: dist/*.bin
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+      actions: write # start the web flasher workflow
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: firmware-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Check the images with the web flasher's checks
+        run: |
+          cd flasher
+          npm ci
+          FIRMWARE_DIR="$GITHUB_WORKSPACE/dist" npm test
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum *.bin > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish the release
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          flasher="https://$owner.github.io/${GITHUB_REPOSITORY#*/}/"
+          cat > notes.md <<EOF
+          **Install it from your browser with the [web flasher]($flasher)**: it checks the board first and keeps your settings when updating.
+
+          | Board | First install (flash at \`0x0\`) | Update, keeps settings (flash at \`0x10000\`) |
+          |---|---|---|
+          | Classic, one micro-USB port | \`cyd-spotify-cyd-full.bin\` | \`cyd-spotify-cyd-app.bin\` |
+          | Micro-USB *and* USB-C | \`cyd-spotify-cyd2usb-full.bin\` | \`cyd-spotify-cyd2usb-app.bin\` |
+
+          \`SHA256SUMS.txt\` lists the files' checksums.
+          EOF
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG exists: replacing its files"
+            gh release upload "$TAG" dist/* --clobber
+          else
+            flags=()
+            [[ "$TAG" == *-* ]] && flags+=(--prerelease)
+            gh release create "$TAG" dist/* --verify-tag --title "CYD-Spotify $TAG" \
+              --notes-file notes.md --generate-notes "${flags[@]}"
+          fi
+      # A release made with the workflow token doesn't trigger other workflows, so start the flasher's.
+      - name: Refresh the web flasher
+        run: gh workflow run flasher.yml --ref main

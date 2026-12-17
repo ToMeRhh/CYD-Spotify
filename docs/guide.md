@@ -139,9 +139,21 @@ pio run -e cyd -t upload      # classic CYD (ILI9341)
 The first build takes a few minutes: Arduino-ESP32 is compiled together with ESP-IDF from source
 (see *Why ESP-IDF* below). Later builds only recompile what changed.
 
-
 `pio run -e cyd` writes `.pio/build/cyd/firmware.factory.bin` (the `-full.bin` of a release, flashed at `0x0`)
 and `firmware.bin` (the `-app.bin`, flashed at `0x10000`).
+
+### Making a release
+
+Push a version tag and the **Release** workflow does the rest:
+
+```bash
+git tag v1.1.0 && git push origin v1.1.0   # v1.1.0-rc1 and the like become pre-releases
+```
+
+It builds both boards from scratch, with the tag as the app's version (the `CYD_VERSION` variable in `CMakeLists.txt`;
+local builds use `git describe` from when PlatformIO last configured the build). It then checks the images with the web flasher's tests
+and publishes the release with the four `.bin` files and `SHA256SUMS.txt`. Finally it starts the **Web flasher** workflow,
+so the new version appears in the flasher. Running **Release** by hand with an existing tag rebuilds that release's files.
 
 ## Development
 
