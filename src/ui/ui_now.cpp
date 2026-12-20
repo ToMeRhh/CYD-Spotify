@@ -1,6 +1,7 @@
 // Now Playing (layout A, sized for the 2.8" panel): album art with the track
 // info beside it, a full-width seek bar, and a bottom row with like, centred
 // prev / play / next, and a menu button.
+#include "../clock_format.h"
 #include "title_fit.h"
 #include "ui_internal.h"
 
@@ -13,6 +14,7 @@ lv_obj_t* title;
 lv_obj_t* suffix;
 lv_obj_t* artist;
 lv_obj_t* t_time;
+lv_obj_t* clock_lbl;  // top-right of the column; hidden while the time is unknown
 lv_obj_t* btn_play;
 lv_obj_t* play_icon;
 lv_obj_t* btn_prev;
@@ -42,9 +44,13 @@ PlaybackState pb;
 bool seeking = false;
 bool has_pb = false;
 char shown_title[sizeof(PlaybackState::title)] = "\x01";  // the full title the column was laid out for
+// What the column shows now, to lay it out again when the clock appears or goes.
+char col_full[sizeof(PlaybackState::title)];
+char col_artist[sizeof(PlaybackState::artist)];
 
 // Right column geometry (see the design doc)
-const int COL_X = 180, COL_W = 132, COL_TOP = 8, TIME_Y = 150;
+const int COL_X = 180, COL_W = 132, TIME_Y = 150;
+const int COL_TOP = 8, COL_TOP_CLOCK = 26;  // the title starts lower while the clock shows
 const int SUFFIX_H = 16, ARTIST_H = 19, GAP = 4;
 
 lv_color_t tint_from = COL_BG, tint_to = COL_BG;
@@ -94,13 +100,19 @@ void set_tint(lv_color_t c) {
 
 // --- title column -------------------------------------------------------------
 
+int col_top() { return clock_lbl && !lv_obj_has_flag(clock_lbl, LV_OBJ_FLAG_HIDDEN) ? COL_TOP_CLOCK : COL_TOP; }
+
 // Lays out title, suffix and artist for `full` (a whole Spotify title or a placeholder).
 void layout_column(const char* full, const char* artist_text) {
+  if (full != col_full) SCOPY(col_full, full);
+  if (artist_text != col_artist) SCOPY(col_artist, artist_text);
+  const int top = col_top();
   TitleParts tp;
   title_split(full, &tp);
   const bool has_suffix = tp.suffix[0] != 0;
-  const int avail = TIME_Y - GAP - COL_TOP - (has_suffix ? SUFFIX_H + 2 : 0) - ARTIST_H - GAP;
+  const int avail = TIME_Y - GAP - top - (has_suffix ? SUFFIX_H + 2 : 0) - ARTIST_H - GAP;
 
+  lv_obj_set_y(title, top);
   lv_label_set_text(title, tp.main);
   int i = title_pick_font(tp.main, TITLE_FONTS, 5, COL_W, avail, 0);
   if (i >= 0) {
@@ -115,7 +127,7 @@ void layout_column(const char* full, const char* artist_text) {
     lv_obj_set_height(title, avail);
   }
   lv_obj_update_layout(title);
-  int y = COL_TOP + lv_obj_get_height(title) + GAP;
+  int y = top + lv_obj_get_height(title) + GAP;
 
   lv_obj_set_hidden(suffix, !has_suffix);
   if (has_suffix) {
@@ -399,6 +411,10 @@ lv_obj_t* now_create() {
   t_time = ui_label(scr, &font_text_12, COL_TEXT2, "");
   lv_obj_set_pos(t_time, COL_X, TIME_Y);
 
+  clock_lbl = ui_label(scr, &font_text_12, COL_TEXT2, "");
+  lv_obj_align(clock_lbl, LV_ALIGN_TOP_RIGHT, -(SCREEN_W - COL_X - COL_W), 7);
+  lv_obj_set_hidden(clock_lbl, true);
+
   layout_column("Nothing playing", "Pick something from your library");
 
   // Seek bar: drawn as a thin line; touches come through seek_hit.
@@ -474,6 +490,7 @@ void now_update_playback(const PlaybackState& n) {
     layout_column(full, pb.has_item ? pb.artist : "Pick something from your library");
   } else {
     lv_label_set_text(artist, pb.artist);
+    SCOPY(col_artist, pb.artist);
   }
 
   set_icon(btn_play, pb.playing ? ICON_PAUSE : ICON_PLAY, lv_color_hex(0x0E0E10));
@@ -510,7 +527,18 @@ void now_update_art(uint16_t* pixels, uint32_t color, bool clear) {
   }
 }
 
+// Shows the time, or hides the clock while it's unknown; the column moves when that flips.
+void update_clock() {
+  char now[8];
+  bool known = clock_hhmm(now, sizeof now);
+  if (known && strcmp(lv_label_get_text(clock_lbl), now)) lv_label_set_text(clock_lbl, now);
+  if (known == !lv_obj_has_flag(clock_lbl, LV_OBJ_FLAG_HIDDEN)) return;
+  lv_obj_set_hidden(clock_lbl, !known);
+  layout_column(col_full, col_artist);
+}
+
 void now_tick() {
+  update_clock();
   if (!has_pb || !pb.has_item || seeking) return;
   uint32_t p = current_progress();
   char a[16], b[16], line[40];
@@ -524,7 +552,7 @@ void now_tick() {
 
 NowWidgets now_widgets() {
   return {art_img, title, suffix, artist, t_time, seek, seek_hit, btn_like, btn_prev, btn_play, btn_next, btn_menu,
-          overlay, sheet, tile_shuffle, tile_repeat, tile_devices, tile_library, sheet_device, sheet_settings};
+          overlay, sheet, tile_shuffle, tile_repeat, tile_devices, tile_library, sheet_device, sheet_settings, clock_lbl};
 }
 
 void now_menu_close() {
