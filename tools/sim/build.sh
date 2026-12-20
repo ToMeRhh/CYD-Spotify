@@ -45,6 +45,7 @@ APP_SRCS="src/fonts/*.c src/model.cpp src/ui/ui.cpp src/ui/ui_now.cpp src/ui/ui_
   src/ui/ui_library.cpp src/ui/ui_devices.cpp src/ui/ui_setup.cpp \
   tools/sim/sim.cpp tools/sim/sim_stubs.cpp tools/sim/sim_screens_stub.cpp"
 [ -f src/ui/title_fit.cpp ] && APP_SRCS="$APP_SRCS src/ui/title_fit.cpp"
+[ -f src/clock_format.cpp ] && APP_SRCS="$APP_SRCS src/clock_format.cpp"
 ls $APP_SRCS | xargs -P "$JOBS" -I{} bash -c 'compile_app "$1"' _ {}
 APP_OBJS=$(ls "$OUT"/app/*.o)
 
@@ -57,4 +58,5 @@ g++ $FLAGS -std=gnu++17 -Wall tools/sim/render.cpp $COMMON_OBJS $STUB_OBJ $LVGL_
 if [ -f tools/sim/test_title_fit.cpp ]; then
   g++ $FLAGS -std=gnu++17 -Wall tools/sim/test_title_fit.cpp $COMMON_OBJS $STUB_OBJ $LVGL_OBJS -lm -o "$OUT/title_fit_test"
 fi
+g++ $FLAGS -std=gnu++17 -Wall tools/sim/test_clock_format.cpp src/clock_format.cpp -o "$OUT/clock_format_test"
 g++ $FLAGS -std=gnu++17 -Wall tools/sim/shots.cpp $COMMON_OBJS $SCREEN_OBJS $LVGL_OBJS -lm -o "$OUT/shots"
