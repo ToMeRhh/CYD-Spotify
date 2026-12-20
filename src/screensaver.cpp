@@ -11,9 +11,11 @@
 #include <vector>
 
 #include "clock.h"
+#include "clock_format.h"
 #include "config.h"
 #include "display.h"
 #include "fonts/font_clock.h"
+#include "fonts/font_clock_date.h"
 #include "model.h"
 #include "photos.h"
 #include "settings.h"
@@ -38,6 +40,19 @@ constexpr uint16_t CARD_COLOR = 0x0841;  // near-black
 constexpr uint16_t EQ_COLOR = 0x1EEC;    // Spotify-ish green in RGB565
 constexpr uint32_t ART_WAIT_MS = 10000;  // how long the old cover stays up while the next one loads
 
+// Clock and date, bottom-left, white over a hard black shadow (1-bit fonts can't blend
+// into the photo). The sizes are those of the generated fonts in src/fonts.
+constexpr int CLOCK_SHADOW = 2, DATE_SHADOW = 1;
+constexpr int CLOCK_TEXT_W = 191;  // widest "HH:MM" in font_clock ("04:44"), by advance
+constexpr int CLOCK_TEXT_H = 47;   // font_clock digits, all above the baseline
+constexpr int DATE_ASCENT = 11, DATE_DESCENT = 3;  // font_clock_date, for "Sun, 20 Dec" etc.
+constexpr int DATE_BASE = SCREEN_H - MARGIN - DATE_DESCENT - DATE_SHADOW;
+constexpr int CLOCK_BASE = DATE_BASE - DATE_ASCENT - 8;  // 8 px gap above the date
+// Everything the clock draws, shadows included: what the minute update repaints.
+constexpr int CLOCK_BOX_X = MARGIN, CLOCK_BOX_Y = CLOCK_BASE - CLOCK_TEXT_H;
+constexpr int CLOCK_BOX_W = CLOCK_TEXT_W + CLOCK_SHADOW, CLOCK_BOX_H = SCREEN_H - MARGIN - CLOCK_BOX_Y;
+static_assert(CLOCK_BOX_X + CLOCK_BOX_W <= SCREEN_W - MARGIN - ART_CARD_W, "the clock would run into the album card");
+
 volatile bool s_active = false;
 Mode mode = Mode::Off;
 
@@ -59,6 +74,11 @@ uint16_t* thumb = nullptr;  // THUMB*THUMB, allocated only while the screensaver
 bool panel_asleep = false;
 
 uint32_t next_quiet_check = 0;
+
+// Clock
+uint32_t next_clock = 0;   // when to repaint the clock's box (just after the minute changes)
+bool clock_shown = false;  // the clock is on screen now, showing these:
+char shown_time[8], shown_date[24];
 bool quiet_cached = false;
 
 lgfx::LGFX_Device& gfx() { return display_gfx(); }
@@ -85,14 +105,15 @@ void fade_to(uint8_t target) {
   }
 }
 
-bool draw_photo(const String& name) {
+// `clear` blacks the screen first, for photos that don't fill it (the bars around them).
+bool draw_photo(const String& name, bool clear = true) {
   fs::FS* fs = photos_fs();
   if (!fs) return false;
   PhotoLock lock;  // a delete from the web page waits until we're done
   fs::File f = fs->open(photos_path(name), "r");
   if (!f) return false;
   FileWrapper w(f);
-  gfx().fillScreen(TFT_BLACK);
+  if (clear) gfx().fillScreen(TFT_BLACK);
   // Scale 0 = fit inside the screen, so a photo that didn't come from the web
   // page still decodes quickly (TJpgDec's 1/2..1/8 modes). x/y is the top-left
   // of the box to fit into; the datum centres the picture inside that box.
@@ -101,18 +122,61 @@ bool draw_photo(const String& name) {
   return ok;
 }
 
+// With photos, only if the web page's setting allows; on the no-photos screen, always.
+bool clock_wanted() { return clock_valid() && (current_photo.isEmpty() || g_settings.saver_clock); }
+
+void draw_shadowed(const char* text, int x, int y, int shadow) {
+  gfx().setTextColor(TFT_BLACK);  // one colour = transparent background
+  gfx().drawString(text, x + shadow, y + shadow);
+  gfx().setTextColor(TFT_WHITE);
+  gfx().drawString(text, x, y);
+}
+
+// Draws over whatever is on screen; nothing while the time is unknown.
 void draw_clock() {
-  gfx().fillScreen(TFT_BLACK);
-  String t = clock_text();
-  if (t.isEmpty()) return;
-  // Drift to a new random spot every time so nothing stays lit in one place.
+  char t[8], d[24];
+  clock_shown = false;
+  if (!clock_wanted() || !clock_hhmm(t, sizeof t) || !clock_date(d, sizeof d)) return;
+  gfx().setTextDatum(lgfx::baseline_left);
   gfx().setFont(&font_clock);  // Inter, like the rest of the UI
-  gfx().setTextDatum(lgfx::middle_center);
-  gfx().setTextColor(lgfx::color565(150, 150, 158));
-  int w = gfx().textWidth(t.c_str()), h = gfx().fontHeight();
-  int x = random(w / 2 + MARGIN, SCREEN_W - w / 2 - MARGIN);
-  int y = random(h / 2 + MARGIN, SCREEN_H - h / 2 - MARGIN);
-  gfx().drawString(t.c_str(), x, y);
+  draw_shadowed(t, CLOCK_BOX_X, CLOCK_BASE, CLOCK_SHADOW);
+  gfx().setFont(&font_clock_date);
+  draw_shadowed(d, CLOCK_BOX_X, DATE_BASE, DATE_SHADOW);
+  memcpy(shown_time, t, sizeof t);
+  memcpy(shown_date, d, sizeof d);
+  clock_shown = true;
+}
+
+// Paints the clock on screen black (its shadow already is). The photo decoded over it
+// then brings back what was underneath; around a photo that doesn't fill the screen,
+// the old digits simply vanish into the black bars.
+void erase_clock() {
+  if (!clock_shown) return;
+  gfx().setTextDatum(lgfx::baseline_left);
+  gfx().setTextColor(TFT_BLACK);
+  gfx().setFont(&font_clock);
+  gfx().drawString(shown_time, CLOCK_BOX_X, CLOCK_BASE);
+  gfx().setFont(&font_clock_date);
+  gfx().drawString(shown_date, CLOCK_BOX_X, DATE_BASE);
+}
+
+void schedule_clock() {
+  time_t now = time(nullptr);
+  next_clock = millis() + (clock_valid() ? (60 - now % 60) * 1000UL + 200 : 10000UL);
+}
+
+// The minute update: repaint just the clock's box (the photo is decoded again, but only
+// the clipped pixels are written), then the new time. No fade, no frame buffer, and no
+// clearing first: a black box would show until the decoder reaches the bottom rows.
+void redraw_clock() {
+  schedule_clock();
+  if (!clock_wanted() && !clock_shown) return;  // nothing to add or take away
+  gfx().setClipRect(CLOCK_BOX_X, CLOCK_BOX_Y, CLOCK_BOX_W, CLOCK_BOX_H);
+  erase_clock();
+  bool drawn = current_photo.length() && draw_photo(current_photo, false);
+  if (!drawn) gfx().fillRect(CLOCK_BOX_X, CLOCK_BOX_Y, CLOCK_BOX_W, CLOCK_BOX_H, TFT_BLACK);  // no photo, or it's gone
+  gfx().clearClipRect();
+  draw_clock();
 }
 
 // Always the bottom-right corner: an LCD doesn't burn in, and a fixed spot is
@@ -246,8 +310,10 @@ void render(bool advance) {
   }
   if (!drawn) {
     current_photo = "";
-    draw_clock();
+    gfx().fillScreen(TFT_BLACK);
   }
+  schedule_clock();  // before drawing, so a minute that turns during the fade-in isn't skipped
+  draw_clock();
 
   const uint16_t* art;
   shown = wanted_indicator(&art);
@@ -260,13 +326,7 @@ void render(bool advance) {
     draw_eq_indicator();
   }
   fade_to(BRIGHTNESS_SAVER);
-  uint32_t hold = g_settings.photo_secs * 1000UL;
-  if (current_photo.isEmpty()) {
-    // Clock fallback: move it right after the minute changes.
-    time_t now = time(nullptr);
-    hold = clock_valid() ? (60 - now % 60) * 1000UL + 200 : 10000UL;
-  }
-  next_change = millis() + hold;
+  next_change = millis() + g_settings.photo_secs * 1000UL;
 }
 
 void update_indicator() {
@@ -380,10 +440,12 @@ void saver_loop() {
         enter_dark();
       } else if (!g_settings.saver_enabled) {
         exit_saver(true);
-      } else if (refresh_order() || (int32_t)(millis() - next_change) >= 0) {
-        // Also right away when the photo on screen was deleted from the web page.
+      } else if (refresh_order() || (!order.empty() && (int32_t)(millis() - next_change) >= 0)) {
+        // Also right away when the photo on screen was deleted from the web page. With
+        // no photos at all the clock screen stays put (no fade) until one is uploaded.
         render(true);
       } else {
+        if ((int32_t)(millis() - next_clock) >= 0) redraw_clock();
         update_indicator();
       }
       break;

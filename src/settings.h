@@ -14,6 +14,7 @@ struct Settings {
   // network task (web page), so no locking is needed.
   String tz;                    // POSIX TZ string, e.g. "IST-2IDT,M3.4.4/26,M10.5.0"
   bool saver_enabled;
+  bool saver_clock;             // clock and date on the photos (the no-photos screen always has it)
   uint16_t saver_delay_s;       // idle time before the screensaver starts
   uint16_t photo_secs;          // how long each photo stays up
   bool quiet_enabled;
@@ -40,7 +41,7 @@ void settings_save_refresh_token(const String& token);
 void settings_save_last_device(const String& id);
 void settings_save_pkce_verifier(const String& v);
 String settings_pkce_verifier();
-void settings_save_display(bool saver_enabled, uint16_t saver_delay_s, uint16_t photo_secs, bool quiet_enabled,
+void settings_save_display(bool saver_enabled, bool saver_clock, uint16_t saver_delay_s, uint16_t photo_secs, bool quiet_enabled,
                            uint16_t quiet_start, uint16_t quiet_end, const String& tz);
 void settings_save_flip_screen(bool flip);
 void settings_save_web_enabled(bool enabled);

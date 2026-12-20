@@ -2,6 +2,7 @@
 // the display and settings. See tools/sim/render.cpp.
 #include "sim.h"
 
+#include "clock_format.h"
 #include "display.h"
 #include "net.h"
 #include "ui/ui_internal.h"
@@ -24,3 +25,9 @@ void display_set_flipped(bool f) { sim_flipped = f; }
 bool display_flipped() { return sim_flipped; }
 void net_set_web_enabled(bool on) { sim_web_on = on; }
 bool net_web_enabled() { return sim_web_on; }
+
+const char* sim_clock = nullptr;
+bool clock_hhmm(char* out, size_t n) {
+  scopy(out, n, sim_clock ? sim_clock : "");
+  return sim_clock != nullptr;
+}

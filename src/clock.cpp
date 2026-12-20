@@ -2,6 +2,7 @@
 
 #include <time.h>
 
+#include "clock_format.h"
 #include "settings.h"
 
 void clock_begin() {
@@ -43,10 +44,30 @@ bool clock_in_quiet_hours() {
   return now >= from || now < to;  // range wraps past midnight, e.g. 23:00-07:00
 }
 
-String clock_text() {
+bool clock_hhmm(char* out, size_t n) {
   int m = clock_minutes();
-  if (m < 0) return String();
+  if (m < 0) {
+    if (n) out[0] = 0;
+    return false;
+  }
+  clock_format_hhmm(m, out, n);
+  return true;
+}
+
+bool clock_date(char* out, size_t n) {
+  if (!clock_valid()) {
+    if (n) out[0] = 0;
+    return false;
+  }
+  time_t now = time(nullptr);
+  struct tm t;
+  localtime_r(&now, &t);
+  clock_format_date(t, out, n);
+  return true;
+}
+
+String clock_text() {
   char buf[8];
-  snprintf(buf, sizeof buf, "%02d:%02d", m / 60, m % 60);
+  clock_hhmm(buf, sizeof buf);
   return buf;
 }

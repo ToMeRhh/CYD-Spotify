@@ -27,6 +27,7 @@ void show(const char* name, const PlaybackState& pb, bool with_art) {
     now_update_art(nullptr, 0, true);
   }
   sim_advance(500);  // let the art fade-in and the background tint finish
+  now_tick();        // picks up sim_clock
   sim_render(name);
 }
 
@@ -92,6 +93,25 @@ void check_column(const char* sc) {
   }
   if (ar.y2 >= tm.y1) FAILF(sc, "artist bottom %d overlaps time row top %d", ar.y2, tm.y1);
   if (tm.y1 != 150) FAILF(sc, "time row at y %d, want 150", tm.y1);
+}
+
+// The clock top-right of the column: hidden while the time is unknown (title at the top),
+// else showing `want`, right-aligned to x 312, with the title below it.
+void check_clock(const char* sc, const char* want) {
+  NowWidgets w = now_widgets();
+  if (!w.clock) return (void)FAILF(sc, "clock missing");
+  lv_area_t t = box(w.title);
+  if (!want) {
+    if (visible(w.clock)) FAILF(sc, "clock shown while the time is unknown");
+    if (t.y1 != 8) FAILF(sc, "title top %d with no clock, want 8", t.y1);
+    return;
+  }
+  if (!visible(w.clock)) return (void)FAILF(sc, "clock hidden, want \"%s\"", want);
+  if (strcmp(lv_label_get_text(w.clock), want)) FAILF(sc, "clock shows \"%s\", want \"%s\"", lv_label_get_text(w.clock), want);
+  lv_area_t c = box(w.clock);
+  if (c.x2 < 309 || c.x2 > 311) FAILF(sc, "clock right edge %d, want 309..311", c.x2);
+  if (c.y1 < 5 || c.y1 > 9) FAILF(sc, "clock top %d, want 5..9", c.y1);
+  if (t.y1 <= c.y2) FAILF(sc, "title top %d overlaps clock bottom %d", t.y1, c.y2);
 }
 
 void check_hits(const char* sc) {
@@ -306,6 +326,7 @@ int main() {
   show("idle", idle, false);
   check_layout("idle");
   check_column("idle");
+  check_clock("idle", nullptr);
 
   static const Case cases[] = {
       {"yellow", "Yellow", "Coldplay", 0},
@@ -320,9 +341,33 @@ int main() {
     show(c.name, sim_pb(c.title, c.artist, true), true);
     check_title(c.name, c.title, c.font);
     check_column(c.name);
+    check_clock(c.name, nullptr);
   }
   check_layout("yellow");
   check_hits("yellow");
+
+  // NTP sets the clock while a track is up: the clock appears and the column moves down once.
+  show("clock_appears", sim_pb("Yellow", "Coldplay", true), true);
+  check_clock("clock_appears_before", nullptr);
+  sim_clock = "21:47";
+  now_tick();
+  sim_render("clock_appears");
+  check_clock("clock_appears", "21:47");
+  check_column("clock_appears");
+
+  // With the clock up, every title still fits whole.
+  for (const Case& c : cases) {
+    char name[48];
+    snprintf(name, sizeof name, "%s_clock", c.name);
+    show(name, sim_pb(c.title, c.artist, true), true);
+    check_title(name, c.title, -1);
+    check_column(name);
+    check_clock(name, "21:47");
+  }
+  show("idle_clock", idle, false);
+  check_clock("idle_clock", "21:47");
+  check_column("idle_clock");
+  sim_clock = nullptr;
 
   {
     char longt[160] = "";

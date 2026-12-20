@@ -27,6 +27,7 @@ void settings_load() {
   g_settings.last_device_id = prefs.getString("last_dev", "");
   g_settings.tz = prefs.getString("tz", "UTC0");
   g_settings.saver_enabled = prefs.getBool("saver_on", true);
+  g_settings.saver_clock = prefs.getBool("saver_clock", true);
   g_settings.saver_delay_s = settings_snap_saver_delay(prefs.getUShort("saver_delay", 30));
   g_settings.photo_secs = prefs.getUShort("photo_secs", 20);
   g_settings.quiet_enabled = prefs.getBool("quiet_on", false);
@@ -69,9 +70,10 @@ void settings_save_last_device(const String& id) {
   put("last_dev", id);
 }
 
-void settings_save_display(bool saver_enabled, uint16_t saver_delay_s, uint16_t photo_secs, bool quiet_enabled,
+void settings_save_display(bool saver_enabled, bool saver_clock, uint16_t saver_delay_s, uint16_t photo_secs, bool quiet_enabled,
                            uint16_t quiet_start, uint16_t quiet_end, const String& tz) {
   g_settings.saver_enabled = saver_enabled;
+  g_settings.saver_clock = saver_clock;
   g_settings.saver_delay_s = settings_snap_saver_delay(saver_delay_s);
   g_settings.photo_secs = constrain(photo_secs, 3, 3600);
   g_settings.quiet_enabled = quiet_enabled;
@@ -80,6 +82,7 @@ void settings_save_display(bool saver_enabled, uint16_t saver_delay_s, uint16_t 
   if (tz.length()) g_settings.tz = tz;
   prefs.begin(NS, false);
   prefs.putBool("saver_on", g_settings.saver_enabled);
+  prefs.putBool("saver_clock", g_settings.saver_clock);
   prefs.putUShort("saver_delay", g_settings.saver_delay_s);
   prefs.putUShort("photo_secs", g_settings.photo_secs);
   prefs.putBool("quiet_on", g_settings.quiet_enabled);

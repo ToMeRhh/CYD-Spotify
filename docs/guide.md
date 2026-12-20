@@ -28,9 +28,11 @@ Open the device page and tap **Screen & photos**.
   - With a **microSD card** in the slot *at power-on*, photos go to `/photos` on the card. Use FAT32 (cards up to 32 GB);
     exFAT cards (64 GB and up, as shipped) aren't supported, and the device falls back to flash.
   - Without one, they're stored in the board's flash (about 1.5 MB, roughly 30–40 photos).
-  - With no photos at all, the screensaver shows a clock that moves to a new spot every minute.
+  - With no photos at all, the screensaver shows the clock and date on black.
   - Up to 200 photos. To delete one, tap its ×; if it's on screen right now, the slideshow moves on to the next photo.
 - **Screensaver settings.** Choose how long to wait before it starts (5 s, 15 s, 30 s or 1 min) and how long each photo stays up (5 s to 10 min).
+- **Clock.** Once the device has the time (over NTP), the clock and date sit in the bottom-left corner of every photo.
+  Untick **Show the clock on photos** to hide them. Now Playing also shows the time, top right.
 - **Music indicator.** While Spotify is playing, a card in the bottom-right corner shows the album art with
   moving equalizer bars next to it (just the bars if the art hasn't loaded). It disappears when playback pauses.
 - **Quiet hours.** Set a range such as 23:00 → 07:00 and your time zone. During quiet hours the backlight and panel
