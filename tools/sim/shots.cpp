@@ -65,12 +65,16 @@ void add_device(const char* name, const char* type, bool active) {
   d.volume = active ? 45 : -1;
 }
 
-void settle() { sim_advance(600); }
+void settle() {
+  sim_advance(600);
+  now_tick();  // shows the clock from sim_clock
+}
 
 }  // namespace
 
 int main() {
   sim_init();
+  sim_clock = "21:47";
 
   // Setup: the first screen a new display shows
   model_set_status(AppPhase::WifiSetup);

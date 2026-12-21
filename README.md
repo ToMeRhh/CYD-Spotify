@@ -9,9 +9,9 @@ It talks to the Spotify Web API on its own over Wi-Fi: no PC app, no bridge, no 
 
 ## Features
 
-- **Now Playing**: album art, an album-tinted background, seek bar, play/pause, skip and like.
+- **Now Playing**: album art, an album-tinted background, seek bar, play/pause, skip and like, with the time in the corner.
 - **Library & devices**: your mixes, playlists, albums and artists; move playback to any Spotify Connect device and set its volume.
-- **Photo screensaver**: upload photos from your phone; a small album-art card shows what's playing. Quiet hours turn the screen off at night.
+- **Photo screensaver**: upload photos from your phone; a large clock with the date and a small album-art card showing what's playing sit on top. Quiet hours turn the screen off at night.
 - **Set up from your phone**: scan a QR code, pick your Wi-Fi, log in to Spotify. Secure PKCE login with no client secret.
 - **On-device settings**: flip the screen 180°, see the IP, turn the web settings page on or off.
 
